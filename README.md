@@ -1,6 +1,6 @@
 # 어디쯤 (카카오맵 버전)
 
-각자 갈 수 있는 동네를 칠하면, 가장 많이 겹치는 곳을 보여주는 약속 장소 조율 앱입니다.
+각자 갈 수 있는 역을 칠하면, 가장 많이 겹치는 곳을 보여주는 약속 장소 조율 앱입니다.
 
 열어보기: https://jinyoun1.github.io/eodijjeum/
 
@@ -40,8 +40,7 @@ JavaScript 키는 웹 페이지에 그대로 드러나는 키라서, 등록한 �
 | `app.js` | 앱 전체 동작 |
 | `style.css`, `index.html` | 화면 |
 | `config.js` | 카카오 JavaScript 키 |
-| `data/areas.json` | 서울 구/동 경계 (통계청 2013년, southkorea/seoul-maps) |
-| `data/stations.json` | 역 이름과 위치 (© OpenStreetMap 기여자, ODbL) |
+| `data/spots.json` | 역 이름·위치·역 근처 칸·노선별 이동 시간 (© OpenStreetMap 기여자, ODbL), 서울 경계 (통계청) |
 
 ## 고친 뒤에
 

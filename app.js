@@ -31,19 +31,19 @@ async function boot() {
       if (!r.ok) throw Error(u);
       return r.json();
     });
-  let G, STATIONS;
+  let G;
   try {
-    [G, STATIONS] = await Promise.all([get('data/areas.json?v=2'), get('data/stations.json?v=1')]);
+    G = await get('data/spots.json?v=1');
   } catch {
     return showSetup(
       '지도 데이터를 읽지 못했어요',
       '파일을 바로 열지 말고, 로컬 서버로 실행했는지 확인하세요.',
     );
   }
-  start(K, G, STATIONS);
+  start(K, G);
 }
 
-function start(K, G, STATIONS) {
+function start(K, G) {
   const $ = (s) => document.querySelector(s),
     svg = $('#svg'),
     panel = $('#panel'),
@@ -57,78 +57,24 @@ function start(K, G, STATIONS) {
     const c = (w.charCodeAt(w.length - 1) - 44032) % 28;
     return w + (c > 0 && c !== 8 ? '으로' : '로');
   };
-  /* 지도 좌표 1 = 10m */
-  const arcs = G.a.map((f) => {
-    const p = [[f[0], f[1]]];
-    for (let i = 2; i < f.length; i += 2) {
-      const q = p[p.length - 1];
-      p.push([q[0] + f[i], q[1] + f[i + 1]]);
-    }
-    return p;
-  });
-  const owner = arcs.map(() => []);
-  const D = G.d.map(([code, n, polys], i) => {
-    const rings = [];
-    let path = '',
-      best = 0,
-      c = [0, 0],
-      bb = [1e9, 1e9, -1e9, -1e9];
-    for (const poly of polys)
-      poly.forEach((ring, ri) => {
-        const p = [];
-        for (const a of ring) {
-          const k = a < 0 ? ~a : a;
-          owner[k].push(i);
-          const q = a < 0 ? arcs[k].slice().reverse() : arcs[k];
-          p.push(...(p.length ? q.slice(1) : q));
-        }
-        path += 'M' + p.map((q) => q.join(' ')).join('L') + 'Z';
-        rings.push(p);
-        let A = 0,
-          x = 0,
-          y = 0;
-        for (let j = 0; j < p.length; j++) {
-          const a = p[j],
-            b = p[(j + 1) % p.length],
-            w = a[0] * b[1] - b[0] * a[1];
-          A += w;
-          x += (a[0] + b[0]) * w;
-          y += (a[1] + b[1]) * w;
-          bb = [Math.min(bb[0], a[0]), Math.min(bb[1], a[1]), Math.max(bb[2], a[0]), Math.max(bb[3], a[1])];
-        }
-        if (!ri && Math.abs(A) > best) {
-          best = Math.abs(A);
-          c = [x / 3 / A, y / 3 / A];
-        }
-      });
-    return { i, n, g: code.slice(0, 5), path, rings, c, bb, area: best };
-  });
-  const GU = Object.entries(G.gu)
-    .map(([k, n]) => {
-      const d = D.filter((x) => x.g === k),
-        A = d.reduce((s, x) => s + x.area, 0);
-      return {
-        k,
-        n,
-        d: d.map((x) => x.i),
-        c: [0, 1].map((j) => d.reduce((s, x) => s + x.c[j] * x.area, 0) / A),
-      };
-    })
-    .sort((a, b) => a.n.localeCompare(b.n, 'ko'));
-  const guOf = (k) => GU.find((g) => g.k === k),
-    line = (a) => 'M' + a.map((q) => q.join(' ')).join('L');
-  let guLine = '';
-  owner.forEach((o, k) => {
-    if (o.length === 1 || D[o[0]].g !== D[o[1]].g) guLine += line(arcs[k]);
-  });
-  const HOT =
-    '홍대입구 강남 건대입구 잠실 여의도 서울역 사당 성수 혜화 신촌 종로3가 왕십리 이태원 고속터미널 신림 노원 신도림 목동 연신내 청량리 천호 수유 발산 상봉 합정 명동 광화문 용산 삼성 신사 군자 영등포 서울대입구 성신여대입구 문정'.split(
-      ' ',
-    );
-  const inside = (d, p) => {
-    if (p[0] < d.bb[0] || p[0] > d.bb[2] || p[1] < d.bb[1] || p[1] > d.bb[3]) return false;
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  /* 지도 좌표 1 = 10m. 서울 테두리 */
+  const RIM = G.o
+    .split(/[MZ]+/)
+    .filter(Boolean)
+    .map((t) => {
+      const [m, ...d] = t.split('l'),
+        p = [m.trim().split(/[ ,]+/).map(Number)];
+      const v = (d.join(' ').match(/-?\d+/g) || []).map(Number);
+      for (let i = 0; i < v.length; i += 2) {
+        const q = p[p.length - 1];
+        p.push([q[0] + v[i], q[1] + v[i + 1]]);
+      }
+      return p;
+    });
+  const inSeoul = (p) => {
     let c = false;
-    for (const g of d.rings)
+    for (const g of RIM)
       for (let i = 0, j = g.length - 1; i < g.length; j = i++) {
         const a = g[i],
           b = g[j];
@@ -137,36 +83,85 @@ function start(K, G, STATIONS) {
       }
     return c;
   };
-  const ST = STATIONS.map(([a, x, y, l]) => {
-    const s = a.replace(/ *\(.*/, ''),
+  const HOT =
+    '홍대입구 강남 건대입구 잠실 여의도 서울역 사당 성수 혜화 신촌 종로3가 왕십리 이태원 고속터미널 신림 노원 신도림 목동 연신내 청량리 천호 수유 발산 상봉 합정 명동 광화문 용산 삼성 신사 군자 영등포 서울대입구 성신여대입구 문정'.split(
+      ' ',
+    );
+  /* 모든 역. path가 있는 역(서울 안)만 고를 수 있고, 나머지는 출발지로만 쓴다 */
+  const ALLST = G.s.map(([a, x, y, l, path], i) => {
+    const s = a.replace(/ *\((?!경의).*/, ''),
       h = HOT.indexOf(s),
-      p = [x, y];
+      bb = [x - 90, y - 90, x + 90, y + 90];
     return {
+      i,
       s,
-      n: s.endsWith('역') ? s : s + '역',
-      p,
-      l,
+      n: s.endsWith('역') || s.endsWith(')') ? s : s + '역',
+      p: [x, y],
+      c: [x, y],
+      bb,
+      path,
       h: h < 0 ? 99 - l * 10 : h - 99,
-      d: D.find((d) => inside(d, p))?.i,
     };
-  })
-    .filter((s) => s.d !== undefined)
-    .sort((a, b) => a.h - b.h);
-  const stIn = (t) =>
-    ST.filter((s) => t.d.includes(s.d))
-      .slice(0, 3)
-      .map((s) => s.s)
-      .join(', ');
+  });
+  const D = ALLST.filter((s) => s.path),
+    ST = [...D].sort((a, b) => a.h - b.h),
+    REACH = 90; /* 역에서 900m까지를 그 역 근처로 본다 (data/spots.json의 path와 같은 값) */
   const near = (p, px) =>
     ST.filter((s) => dist(s.p, p) < px * k).sort((a, b) => dist(a.p, p) - dist(b.p, p))[0];
+  /* ---- 지하철 이동 시간 (분) ----
+   역 사이 거리로 추정한 값. 처음 기다리는 시간과 환승(걷기 3분 + 기다리기)은 넣고, 역까지 걷는 시간은 뺀다 */
+  const LINES = G.l.map(([n, wait, f]) => {
+      const to = {};
+      for (let i = 0; i < f.length; i += 3) {
+        (to[f[i]] ??= []).push([f[i + 1], f[i + 2]]);
+        (to[f[i + 1]] ??= []).push([f[i], f[i + 2]]);
+      }
+      return { n, wait, to };
+    }),
+    timed = {};
+  const times = (from) => {
+    if (timed[from]) return timed[from];
+    const best = new Array(ALLST.length).fill(Infinity),
+      seen = LINES.map(() => new Map()),
+      q = [];
+    const add = (t, u, l) => {
+      if (LINES[l].to[u] && !(seen[l].get(u) <= t)) {
+        seen[l].set(u, t);
+        q.push([t, u, l]);
+      }
+    };
+    best[from] = 0;
+    LINES.forEach((L, l) => add(L.wait, from, l));
+    while (q.length) {
+      let m = 0;
+      for (let i = 1; i < q.length; i++) if (q[i][0] < q[m][0]) m = i;
+      const [t, u, l] = q[m];
+      q[m] = q[q.length - 1];
+      q.pop();
+      if (seen[l].get(u) < t) continue;
+      best[u] = Math.min(best[u], t);
+      for (const [v, w] of LINES[l].to[u]) add(t + w, v, l);
+      LINES.forEach((L, o) => {
+        if (o !== l) add(t + L.wait + (L.n[0] === '9' && LINES[l].n[0] === '9' ? 0 : 3), u, o);
+      });
+    }
+    return (timed[from] = best);
+  };
+  /* 출발역에서 min분 안에 갈 수 있는 서울의 역 */
+  const reach = (from, min) => {
+    if (from == null) return new Set();
+    const t = times(from);
+    return new Set(D.filter((s) => t[s.i] <= min).map((s) => s.i));
+  };
+  const MINS = [20, 30, 40, 50, 60];
   /* 가상의 친구들 */
+  const at$ = (n) => ALLST.find((s) => s.s === n).i;
   const F = [
-    { n: '민서', o: { 마포구: ['서교동', '연남동', '합정동'], 서대문구: 0, 은평구: 0 }, a: -2.4 },
-    { n: '도윤', o: { 마포구: 0, 영등포구: 0, 용산구: 0 }, a: 0.6 },
-    { n: '하은', o: { 용산구: 0, 성동구: 0, 중구: 0, 종로구: 0 }, a: -0.3 },
-    { n: '지호', o: { 마포구: ['서교동', '합정동', '망원1동'], 영등포구: 0, 동작구: 0 }, a: 1.8 },
+    { n: '민서', from: at$('연신내'), min: 40, a: -2.4 },
+    { n: '도윤', from: at$('영등포'), min: 30, a: 0.6 },
+    { n: '하은', from: at$('왕십리'), min: 30, a: -0.3 },
+    { n: '지호', from: at$('사당'), min: 40, a: 1.8 },
   ];
-  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const samplePins = (c) => [
     { id: 1, n: '단체석 있는 고깃집', u: '', by: '도윤', l: 2, x: c[0] + 18, y: c[1] + 22 },
     { id: 2, n: '조용한 보드게임 카페', u: '', by: '민서', l: 1, x: c[0] - 38, y: c[1] + 34 },
@@ -179,17 +174,24 @@ function start(K, G, STATIONS) {
     r: 150,
     me: '',
     my: [],
+    ed: {} /* 손으로 칠하거나 지운 역: 번호 → 칠함 여부 */,
+    from: null,
+    min: 40,
     pins: samplePins(ST[0].p),
     final: null,
     role: 'host',
     other: null,
   };
   try {
-    const o = JSON.parse(localStorage.eodijjeumKakao);
+    const o = JSON.parse(localStorage.eodijjeumYeok || 'null');
     if (o && Array.isArray(o.my)) S = { ...S, ...o };
+    else {
+      /* 동을 칠하던 이전 버전: 칠한 곳은 단위가 달라 버리고 약속과 핀만 가져온다 */
+      const old = JSON.parse(localStorage.eodijjeumKakao || 'null');
+      if (old && Array.isArray(old.my)) S = { ...S, ...old, my: [], other: null, final: null };
+    }
   } catch {}
-  let raf = 0,
-    unit = '';
+  let raf = 0;
   let view = 'paint',
     tool = 'paint',
     sel = null,
@@ -201,12 +203,12 @@ function start(K, G, STATIONS) {
     q = '',
     role = /^#join/.test(location.hash) ? 'guest' : 'host',
     base = null; /* base: 만들기에서 고치는 동안 지켜 둘 원래 설정 */
-  const NEAR = 3.4; /* 이보다 확대하면 구 대신 동 단위 */
+  const NEAR = 3.4; /* 이보다 확대하면 핀과 역마다의 인원수를 다 보여준다 */
   /* 카카오 검색에서 고른 핀은 장소 ID, 링크, 사용자가 확인한 이름만 남기고 좌표는 저장하지 않는다 */
   const save = () => {
     const pins = S.pins.map((p) => (p.kid ? { ...p, x: undefined, y: undefined } : p));
     try {
-      localStorage.eodijjeumKakao = JSON.stringify({ ...S, pins, ...(base || {}) });
+      localStorage.eodijjeumYeok = JSON.stringify({ ...S, pins, ...(base || {}) });
     } catch {}
   };
   /* 예시 핀은 '대략 정했어요'에서만, 직접 꽂은 핀은 어디서나 보인다 */
@@ -215,9 +217,13 @@ function start(K, G, STATIONS) {
   const be = (x) => {
     role = x;
     if (S.role !== x) {
-      const m = { me: S.me, my: S.my };
+      const m = { me: S.me, my: S.my, ed: S.ed, from: S.from, min: S.min };
       S.me = S.other?.me || '';
       S.my = S.other?.my || [];
+      S.ed = S.other?.ed || {};
+      S.from = S.other?.from ?? null;
+      S.min = S.other?.min || 40;
+      fromQ = '';
       S.other = m;
       S.role = x;
       undo = [];
@@ -232,91 +238,70 @@ function start(K, G, STATIONS) {
   }
   const likes = (p) => p.l + (p.host ? 1 : 0) + (p.guest ? 1 : 0);
   const inRange = () => {
-    const r = D.filter((d) => dist(d.c, S.c) - 0.55 * Math.sqrt(d.area / 2 / Math.PI) <= S.r);
+    const r = D.filter((d) => dist(d.c, S.c) <= S.r);
     return r.length ? r : [D.reduce((a, b) => (dist(a.c, S.c) < dist(b.c, S.c) ? a : b))];
   };
-  const dT = (d) => ({ k: 'd' + d.i, n: d.n, c: d.c, d: [d.i] }),
-    gT = (g) => ({ k: 'g' + g.k, n: g.n, c: g.c, d: g.d });
-  const fine = () => S.mode === 'range' || k < NEAR;
-  const allT = () => (S.mode === 'range' ? inRange().map(dT) : fine() ? D.map(dT) : GU.map(gT));
+  const tiles = () => (S.mode === 'range' ? inRange() : D);
   const seen = (c) => c[0] > vb[0] && c[0] < vb[0] + vb[2] && c[1] > vb[1] && c[1] < vb[1] + vb[3];
-  /* 목록에는 지금 화면에 보이는 동만 */
-  const tiles = () => {
-    const a = allT();
-    if (S.mode === 'range' || !fine()) return a;
-    const o = [vb[0] + vb[2] / 2, vb[1] + vb[3] / 2],
-      v = a.filter((t) => seen(t.c) || inside(D[t.d[0]], o));
-    return v.length ? v : a;
+  /* 목록에는 지금 화면에 보이는 역만, 많이 찾는 곳부터 */
+  const listed = () => {
+    const a = new Set(tiles());
+    return ST.filter((s) => a.has(s) && (S.mode === 'range' || seen(s.c))).slice(0, 40);
   };
-  const nameOf = (t) => (S.mode === 'open' && t.k[0] === 'd' ? guOf(D[t.d[0]].g).n + ' ' + t.n : t.n);
   const friendSet = (f) =>
-    new Set(
-      S.mode === 'open'
-        ? Object.entries(f.o).flatMap(([g, l]) =>
-            GU.find((x) => x.n === g).d.filter((i) => !l || l.includes(D[i].n)),
-          )
-        : inRange()
+    S.mode === 'open'
+      ? reach(f.from, f.min)
+      : new Set(
+          inRange()
             .filter(
               (d) => (d.c[0] - S.c[0]) * Math.cos(f.a) + (d.c[1] - S.c[1]) * Math.sin(f.a) > -0.12 * S.r,
             )
             .map((d) => d.i),
-    );
+        );
+  /* from: 이동 시간을 견줄 출발역. 이미 근처로 정한 약속에서는 쓰지 않는다 */
+  const start$ = (i) => (S.mode === 'open' ? i : null);
   const people = () => [
-    ...F.map((f) => ({ n: f.n, s: friendSet(f) })),
+    ...F.map((f) => ({ n: f.n, s: friendSet(f), from: start$(f.from) })),
     ...(S.other?.my.length
-      ? [{ n: S.other.me.trim() || (role === 'host' ? '친구' : '주최자'), s: new Set(S.other.my) }]
+      ? [
+          {
+            n: S.other.me.trim() || (role === 'host' ? '친구' : '주최자'),
+            s: new Set(S.other.my),
+            from: start$(S.other.from),
+          },
+        ]
       : []),
-    ...(S.my.length ? [{ n: S.me.trim() || '나', s: new Set(S.my) }] : []),
+    ...(S.my.length ? [{ n: S.me.trim() || '나', s: new Set(S.my), from: start$(S.from) }] : []),
   ];
-  const stRank = {};
-  ST.forEach((x, i) => {
-    stRank[x.d] ??= i;
-  });
-  const score = (t, P) => {
-    let m = 0,
-      b = [];
-    for (const i of t.d) {
-      const n = P.reduce((a, p) => a + p.s.has(i), 0);
-      if (n > m) {
-        m = n;
-        b = [i];
-      } else if (n && n === m) b.push(i);
-    }
-    b.sort((x, y) => (stRank[x] ?? 999) - (stRank[y] ?? 999));
-    const who = P.filter((p) => b.length && p.s.has(b[0])).map((p) => p.n);
-    b = b.filter((i) => P.every((p) => p.s.has(i) === p.s.has(b[0]))); /* 같은 사람들이 고른 동끼리만 묶음 */
+  const about = (t) => Math.max(5, Math.round(t / 5) * 5);
+  /* 역 하나의 인원과, 그중 출발지를 아는 사람의 가장 긴 이동 시간 */
+  const score = (d, P) => {
+    const who = P.filter((p) => p.s.has(d.i)),
+      t = who.filter((p) => p.from != null).map((p) => times(p.from)[d.i]);
     return {
-      ...t,
-      m,
-      best: b,
-      who,
-      part: P.filter((p) => !who.includes(p.n) && t.d.some((i) => p.s.has(i))).map((p) => p.n),
+      d,
+      m: who.length,
+      who: who.map((p) => p.n),
+      far: t.length ? Math.max(...t) : 0,
+      known: t.length,
     };
   };
+  /* 많이 겹친 순서. 같으면 가장 먼 사람이 덜 걸리는 곳(5분 단위), 그다음 많이 찾는 역 */
   const ranked = () => {
     const P = people();
     return {
       P,
       R: tiles()
-        .map((t) => score(t, P))
-        .sort((a, b) => b.m - a.m),
+        .map((d) => score(d, P))
+        .sort((a, b) => b.m - a.m || about(a.far) - about(b.far) || a.d.h - b.d.h),
     };
   };
-  ranked.one = (x, P) => {
-    const t = x && allT().find((t) => t.k === x);
-    return t && score(t, P);
-  };
-  const bestOf = (t) =>
-    t.k[0] === 'd' || !t.m
-      ? ''
-      : t.best.length === t.d.length
-        ? '모든 동'
-        : t.best.length < 3
-          ? t.best.map((i) => D[i].n).join(', ')
-          : D[t.best[0]].n + ' 등 ' + t.best.length + '개 동';
-  const lvl = (t, my) => {
-    const n = t.d.filter((i) => my.has(i)).length;
-    return n === 0 ? 0 : n === t.d.length ? 2 : 1;
+  /* 바로 옆 역만 줄줄이 나오지 않도록 2km 넘게 떨어진 곳끼리 셋을 고른다 */
+  const topOf = (R) => {
+    const l = [];
+    for (const t of R)
+      if (t.m && l.length < 3 && (S.mode === 'range' || l.every((o) => dist(o.d.c, t.d.c) > 200))) l.push(t);
+    return l;
   };
   const say = (t) => {
     const e = $('#say');
@@ -326,10 +311,9 @@ function start(K, G, STATIONS) {
     say.t = setTimeout(() => e.classList.remove('on'), 2600);
   };
 
-  svg.innerHTML = `<g pointer-events="none"><path id="out" fill-rule="evenodd" d="M-9000-9000H13000V12000H-9000Z${G.o}"/><path id="rim" d="${G.o}"/></g><g id="land">${D.map((d) => `<path d="${d.path}" data-i="${d.i}" stroke-width="1.2"/>`).join('')}</g><g pointer-events="none" fill="none" stroke-linejoin="round"><path id="gl" d="${guLine}"/><path id="ring" stroke-width="3"/></g>
+  svg.innerHTML = `<g pointer-events="none"><path id="out" fill-rule="evenodd" d="M-9000-9000H13000V12000H-9000Z${G.o}"/><path id="rim" d="${G.o}"/></g><g id="land">${D.map((d) => `<path d="${d.path}"/>`).join('')}</g><g pointer-events="none" fill="none" stroke-linejoin="round"><path id="dots"/><path id="ring" stroke-width="3"/></g>
 <g id="ci" pointer-events="none"><circle fill="#1557ff1f" stroke="var(--pin)" stroke-width="4" vector-effect="non-scaling-stroke"/></g><g id="lb"></g><g id="pn"></g>`;
   const P_ = [...$('#land').children];
-  $('#gl').style.stroke = 'var(--edge)';
   $('#ring').style.stroke = 'var(--ink)';
 
   const box = (l) =>
@@ -342,7 +326,16 @@ function start(K, G, STATIONS) {
         ],
         [1e9, 1e9, -1e9, -1e9],
       ),
-    ALL = box(D);
+    ALL = box(
+      RIM.map((g) => ({
+        bb: [
+          Math.min(...g.map((p) => p[0])),
+          Math.min(...g.map((p) => p[1])),
+          Math.max(...g.map((p) => p[0])),
+          Math.max(...g.map((p) => p[1])),
+        ],
+      })),
+    );
   const size = () => [svg.clientWidth || 600, svg.clientHeight || 400];
   function aim(b, top = 62, pad = 12) {
     const [W, H] = size();
@@ -429,12 +422,7 @@ function start(K, G, STATIONS) {
   };
   const render = () => {
     show(false);
-    const turned = unit !== fine();
-    colour(!turned);
-    if (turned) {
-      unit = fine();
-      overlay();
-    }
+    colour(true);
     clearTimeout(soon.t);
     soon.t = setTimeout(settle, 200);
   };
@@ -538,38 +526,45 @@ function start(K, G, STATIONS) {
   /* light: 칠한 색은 그대로 두고 이름표와 핀만 새 배율에 맞춤 */
   function colour(light) {
     if (light && !memo) light = false;
-    const T = light ? memo.T : allT(),
-      my = new Set(S.my),
-      fills = new Array(D.length).fill(null),
-      num = light ? memo.num : {};
-    const gu = T[0].k[0] === 'g',
+    const T = light ? memo.T : tiles(),
       res = view === 'result',
-      P = res && !light ? people() : null,
-      N = P?.length;
-    const mix = (f) =>
-        f <= 0 ? 'transparent' : `color-mix(in srgb,var(--paint) ${Math.round(f * 64)}%,transparent)`,
-      dim = 'rgb(255 255 255/.6)';
-    if (!light)
-      for (const t of T) {
-        const f =
-          view === 'make'
-            ? S.mode === 'range'
-              ? 0.55
-              : 0
-            : res
-              ? ((num[t.k] = score(t, P).m) / N) ** 1.4
-              : [0, 0.45, 1][lvl(t, my)];
-        for (const i of t.d) fills[i] = mix(f);
+      my = new Set(S.my);
+    let num = light ? memo.num : {},
+      top = light ? memo.top : [];
+    if (!light) {
+      const on = new Set(T.map((d) => d.i));
+      let N = 1;
+      if (res) {
+        const { P, R } = ranked();
+        N = P.length || 1;
+        for (const t of R) num[t.d.i] = t.m;
+        top = topOf(R).map((t) => t.d.i);
       }
-    if (!light)
       P_.forEach((e, i) => {
-        e.style.fill = fills[i] || (view === 'make' ? 'transparent' : dim);
-        e.style.stroke = gu ? 'none' : 'var(--edge)';
+        const d = D[i],
+          f = !on.has(d.i)
+            ? 0
+            : view === 'make'
+              ? S.mode === 'range'
+                ? 0.55
+                : 0
+              : res
+                ? (num[d.i] / N) ** 1.6
+                : +my.has(d.i);
+        {
+          const c = f ? `color-mix(in srgb,var(--paint) ${Math.round(f * 100)}%,#fff6ee)` : '';
+          e.style.fill = c;
+          e.style.setProperty('--c', c);
+        }
+        e.classList.toggle('off', view === 'make' || !on.has(d.i));
+        e.classList.toggle('on', f > 0);
       });
-    memo = { T, num };
-    $('#gl').style.strokeWidth = gu ? 1.8 : 3;
-    const st = sel && res && !gu && T.find((t) => t.k === sel);
-    $('#ring').setAttribute('d', st ? D[st.d[0]].path : '');
+    }
+    $('#land').classList.toggle('far', !close() && S.mode === 'open');
+    $('#dots').style.display = view === 'make' ? 'none' : '';
+    if (!light) $('#dots').setAttribute('d', T.map((d) => `M${d.p[0]} ${d.p[1]}h0`).join(''));
+    memo = { T, num, top };
+    $('#ring').setAttribute('d', sel != null && res ? ALLST[sel].path : '');
     const ci = $('#ci'),
       mk = view === 'make' && S.mode === 'range';
     ci.style.display = mk ? '' : 'none';
@@ -599,12 +594,17 @@ function start(K, G, STATIONS) {
     let h = '';
     const fs = 13 * k,
       wOf = (s) => [...s].reduce((a, c) => a + (c.charCodeAt(0) > 255 ? 1 : 0.6), 0) * fs;
-    /* 지명은 카카오맵에 이미 있으므로, 결과 화면의 인원수 배지만 직접 그린다 */
+    /* 멀리서는 추천하는 세 곳과 고른 곳만, 확대하면 역마다 인원수를 보여준다 */
     const badges = () => {
-      for (const t of [...T].sort((a, b) => num[b.k] - num[a.k])) {
-        const v = num[t.k],
-          c = t.c,
-          n = gu && t.n.length > 2 ? t.n.slice(0, -1) : t.n;
+      const first = [...new Set([...(sel != null ? [sel] : []), ...top])];
+      const rest = close()
+        ? T.map((d) => d.i)
+            .filter((i) => !first.includes(i))
+            .sort((a, b) => num[b] - num[a] || ALLST[a].h - ALLST[b].h)
+        : [];
+      for (const i of [...first, ...rest]) {
+        const v = num[i],
+          { c, n } = ALLST[i];
         if (!v || !free(c[0], c[1] - 9 * k, Math.max(wOf(n), 20 * k), 38 * k)) continue;
         h += `<circle cx="${c[0]}" cy="${c[1] - 16 * k}" r="${11 * k}" fill="${v === mx ? '#1557ff' : '#2d333b'}" stroke="#fff" stroke-width="${1.8 * k}"/><text class="nb" x="${c[0]}" y="${c[1] - 11 * k}" font-size="${14 * k}">${v}</text><text class="gu" x="${c[0]}" y="${c[1] + fs * 0.6}" font-size="${fs}" stroke-width="${4 * k}">${n}</text>`;
       }
@@ -649,7 +649,7 @@ function start(K, G, STATIONS) {
             ? ''
             : '가고 싶은 곳을 누르세요'
           : tool === 'paint' && !S.my.length
-            ? '갈 수 있는 곳을 쓱 칠하세요'
+            ? '갈 수 있는 역을 쓱 칠하세요'
             : ''
         : '';
     const bt = (x, n) => `<button data-a="tool" data-x="${x}" aria-pressed="${tool === x}">${n}</button>`;
@@ -701,27 +701,22 @@ function start(K, G, STATIONS) {
   /* 결과 화면의 근처 가게. 버튼을 눌렀을 때만 카카오에 묻고, 결과는 저장하지 않는다 */
   const KINDS = { FD6: '식당', CE7: '카페' };
   let shop = null;
-  const shopSpot = (t) => {
-    const d = D[t.best[0] ?? t.d[0]],
-      s = ST.find((s) => s.d === d.i);
-    return { d, from: s ? s.n : d.n + ' 가운데', p: s ? s.p : d.c };
-  };
-  const askShops = (t, code) => {
-    const at = shopSpot(t),
-      mine = (shop = { key: t.k, code, at, l: [], wait: true, bad: false, more: null });
+  const SHOP = 70; /* 역에서 700m 안 */
+  const askShops = (at, code) => {
+    const mine = (shop = { key: at.i, code, at, l: [], wait: true, bad: false, more: null });
     places.categorySearch(
       code,
       reply((l, status, page) => {
         if (shop !== mine) return;
         mine.wait = false;
         mine.bad = status === K.services.Status.ERROR;
-        mine.l.push(...l.filter((s) => inside(at.d, s.p) && !mine.l.some((o) => o.id === s.id)));
+        mine.l.push(...l.filter((s) => !mine.l.some((o) => o.id === s.id)));
         mine.more = page?.hasNextPage ? () => page.nextPage() : null;
         showShops();
       }),
       {
         location: toLL(...at.p),
-        radius: Math.min(3000, Math.round(Math.hypot(at.d.bb[2] - at.d.bb[0], at.d.bb[3] - at.d.bb[1]) * 10)),
+        radius: SHOP * 10,
         sort: K.services.SortBy.DISTANCE,
         size: 15,
       },
@@ -731,8 +726,8 @@ function start(K, G, STATIONS) {
     if (!shop) return '';
     if (shop.wait && !shop.l.length) return '<p class="soft">찾는 중이에요…</p>';
     if (shop.bad) return '<p class="soft">카카오에서 가게를 불러오지 못했어요. 잠시 뒤 다시 눌러보세요.</p>';
-    if (!shop.l.length) return `<p class="soft">${shop.at.d.n}에서 찾은 곳이 없어요.</p>`;
-    return `<p class="soft">${shop.at.from}에서 가까운 순서예요. 이름을 누르면 카카오맵에서 리뷰를 볼 수 있어요.</p><ul>${shop.l
+    if (!shop.l.length) return `<p class="soft">${shop.at.n} 근처에서 찾은 곳이 없어요.</p>`;
+    return `<p class="soft">${shop.at.n}에서 가까운 순서예요. 이름을 누르면 카카오맵에서 리뷰를 볼 수 있어요.</p><ul>${shop.l
       .map((s, i) => {
         const on = S.pins.some((p) => p.kid === s.id);
         return `<li class="pin"><a class="shop" href="${esc(s.u)}" target="_blank" rel="noopener"><b>${esc(s.n)}</b><span class="soft">${esc(s.kind)}${s.far ? ` · ${s.far}m` : ''}</span></a><button class="b" data-a="pinshop" data-x="${i}" ${on ? 'disabled' : ''}>${on ? '꽂았어요' : '핀 꽂기'}</button></li>`;
@@ -744,8 +739,8 @@ function start(K, G, STATIONS) {
     if (e) e.innerHTML = shopList();
   };
   const shopBox = (t) => {
-    if (shop && shop.key !== t.k) shop = null;
-    return `<section><h3>${shopSpot(t).d.n}에서 뭐 먹지?</h3><div class="row">${Object.entries(KINDS)
+    if (shop && shop.key !== t.i) shop = null;
+    return `<section><h3>${t.n} 근처에서 뭐 먹지?</h3><div class="row">${Object.entries(KINDS)
       .map(
         ([c, n]) =>
           `<button class="b" data-a="shops" data-x="${c}" aria-pressed="${shop?.code === c}">${n}</button>`,
@@ -776,7 +771,7 @@ function start(K, G, STATIONS) {
     }
     search(w, { bounds: seoulBounds(), size: 8 }, (l, st) => {
       if (w !== q.trim()) return;
-      hits = l.filter((s) => D.some((d) => inside(d, s.p))).slice(0, 5);
+      hits = l.filter((s) => inSeoul(s.p)).slice(0, 5);
       const e = $('#sf');
       if (e)
         e.innerHTML = hits.length
@@ -798,7 +793,41 @@ function start(K, G, STATIONS) {
       if (e && $('#pnm')?.value.trim() === w) e.innerHTML = hitList(l, 'pinhit');
     });
   });
-  const rText = () => `${(S.r / 100).toFixed(1)}km · 동네 ${inRange().length}곳`;
+  /* 출발역 찾기: 앱에 든 역 이름에서 바로 찾는다 */
+  let fromQ = '';
+  const fromHits = () => {
+    const w = fromQ.replace(/\s/g, '').replace(/역$/, '') || fromQ.trim();
+    if (!w) return [];
+    return ALLST.filter((s) => s.s.includes(w))
+      .sort((a, b) => b.s.startsWith(w) - a.s.startsWith(w) || a.s.length - b.s.length || a.h - b.h)
+      .slice(0, 5);
+  };
+  const fromList = () => {
+    const l = fromHits();
+    return l.length
+      ? l
+          .map(
+            (s) =>
+              `<li><button class="hit" type="button" data-a="from" data-x="${s.i}"><b>${s.n}</b></button></li>`,
+          )
+          .join('')
+      : fromQ.trim()
+        ? '<li class="soft">그런 이름의 역을 찾지 못했어요.</li>'
+        : '';
+  };
+  const fromBox = () =>
+    S.from == null
+      ? `<section><label>어디서 출발해요?<input type="text" id="fq" autocomplete="off" placeholder="가까운 역 이름" value="${esc(fromQ)}"></label><ul class="found" id="ff">${fromList()}</ul><p class="soft">갈 수 있는 곳을 대신 칠해드려요. 바로 칠해도 괜찮아요.</p></section>`
+      : `<section><div class="row"><h3>${ALLST[S.from].n}에서 출발</h3><button class="lk" data-a="nofrom">바꾸기</button></div><div class="row">${MINS.map((m) => `<button class="b" data-a="min" data-x="${m}" aria-pressed="${S.min === m}">${m}분</button>`).join('')}</div><p class="soft">지하철로 약 ${S.min}분 안에 닿는 역이에요. 안 갈 곳은 문질러 지우세요.</p></section>`;
+  /* 출발역이나 시간을 바꿔도 손으로 고친 역은 그대로 둔다 */
+  const refill = (from, min) => {
+    push();
+    S.from = from;
+    S.min = min;
+    const b = reach(from, min);
+    S.my = D.map((d) => d.i).filter((i) => S.ed[i] ?? b.has(i));
+  };
+  const rText = () => `${(S.r / 100).toFixed(1)}km · 역 ${inRange().length}곳`;
   function draw() {
     document
       .querySelectorAll('nav button')
@@ -812,65 +841,64 @@ function start(K, G, STATIONS) {
     ${S.mode === 'range' ? `<section><h3 id="ctr">${ctr()}</h3><p class="soft" id="rt">${rText()}</p><label><input type="text" id="sq" aria-label="역이나 장소 찾기" placeholder="역이나 장소 찾기" autocomplete="off" value="${esc(q)}"></label><ul class="found" id="sf">${q.trim() ? hitList(hits, 'st') : ''}</ul><label class="sr">범위 크기<input type="range" id="rg" min="50" max="500" step="10" value="${Math.round(S.r)}"></label></section>` : ''}
     <div class="cta" id="foot">${foot()}</div>`;
     } else if (view === 'paint') {
-      const T = tiles(),
-        my = new Set(S.my);
-      let mine;
-      if (S.mode === 'open')
-        mine = GU.map((x) => {
-          const n = x.d.filter((i) => my.has(i));
-          return !n.length
-            ? ''
-            : n.length === x.d.length
-              ? x.n
-              : x.n + ' ' + (n.length > 2 ? n.length + '개 동' : n.map((i) => D[i].n).join('·'));
-        })
-          .filter(Boolean)
-          .join(', ');
-      else
-        mine = T.filter((t) => lvl(t, my))
-          .map((t) => t.n)
-          .join(', ');
+      const on = new Set(tiles().map((d) => d.i)),
+        my = new Set(S.my),
+        mine = ST.filter((d) => my.has(d.i) && on.has(d.i)),
+        T = listed();
       h = `<div><h2>${esc(S.name || '이름 없는 약속')}</h2><p class="soft">${S.mode === 'range' ? (S.cn ? esc(S.cn) + ' 근처' : '지정한 범위') + ' · ' : ''}4명 응답 (예시 데이터)</p></div>
+    ${S.mode === 'open' && !draft ? fromBox() : ''}
     <label><input type="text" id="me" maxlength="12" aria-label="이름" placeholder="내 이름" value="${esc(S.me)}"></label>
     ${draft ? `<form id="pf" class="box"><h3>여기에 핀을 꽂을게요</h3><label>가게나 장소 이름<input type="text" id="pnm" maxlength="40" autocomplete="off" required></label><ul class="found" id="ph"></ul><label>지도 링크 (선택)<input type="url" id="pu" placeholder="https://"></label><div class="two"><button class="b" type="button" data-a="nopin">취소</button><button class="go">핀 꽂기</button></div></form>` : ''}
-    ${S.my.length || undo.length ? `<section><p>${mine || '<span class="soft">아직 칠한 곳이 없어요</span>'}</p><div class="row"><button class="b" data-a="undo" ${undo.length ? '' : 'disabled'}>되돌리기</button><button class="b" data-a="clear" ${S.my.length ? '' : 'disabled'}>지우기</button></div></section>` : ''}
-    <details ${draw.list ? 'open' : ''} id="dl"><summary>목록에서 고르기</summary><div class="row">${T.map((t) => `<button class="b" data-a="tog" data-x="${t.k}" aria-pressed="${lvl(t, my) === 2}">${t.n}</button>`).join('')}</div></details>
+    ${
+      S.my.length || undo.length
+        ? `<section><p>${
+            mine.length
+              ? mine
+                  .slice(0, 3)
+                  .map((d) => d.n)
+                  .join(', ') + (mine.length > 3 ? ` 등 ${mine.length}곳` : '')
+              : '<span class="soft">아직 칠한 곳이 없어요</span>'
+          }</p><div class="row"><button class="b" data-a="undo" ${undo.length ? '' : 'disabled'}>되돌리기</button><button class="b" data-a="clear" ${S.my.length ? '' : 'disabled'}>지우기</button></div></section>`
+        : ''
+    }
+    <details ${draw.list ? 'open' : ''} id="dl"><summary>목록에서 고르기</summary><div class="row">${T.map((t) => `<button class="b" data-a="tog" data-x="${t.i}" aria-pressed="${my.has(t.i)}">${t.n}</button>`).join('')}</div>${T.length === 40 ? '<p class="soft">지도를 확대하면 그 근처 역이 더 나와요.</p>' : ''}</details>
     ${pinsNow().length ? `<section><h3>핀 꽂은 가게와 장소</h3>${pinList()}</section>` : ''}
     ${role === 'host' ? '<button class="lk" data-a="guest">친구가 보는 화면 열기</button>' : ''}
     <div class="cta"><button class="go" data-a="done">${role === 'host' ? '결과 보기' : '응답 보내기'}</button></div>`;
     } else {
       const { P, R } = ranked(),
         m = R[0].m,
-        top = R.filter((t) => t.m === m),
+        same = R.filter((t) => t.m === m).length,
+        top = topOf(R),
         host = role === 'host';
-      const cur = ranked.one(sel, P) || R[0],
-        no = P.map((p) => p.n).filter((n) => !cur.who.includes(n) && !cur.part.includes(n)),
-        full = nameOf(cur),
-        bo = bestOf(cur);
+      const cur = R.find((t) => t.d.i === sel) || R[0],
+        no = P.map((p) => p.n).filter((n) => !cur.who.includes(n)),
+        name = cur.d.n,
+        all = m === P.length;
+      const far = (t) => (t.known ? `가장 먼 사람이 약 ${about(t.far)}분` : '');
       h = S.final
         ? `<div class="box"><p>${esc(S.name || '약속')} 장소</p><h2>${esc(ro(S.final))} 정했어요</h2>${host ? '<div class="two"><button class="b" data-a="copy">문구 복사</button><button class="b" data-a="reopen">다시 고르기</button></div>' : ''}</div>`
-        : `<div><h2>${!m ? '아직 겹친 곳이 없어요' : top.length > 1 ? `${top[0].n} 외 ${top.length - 1}곳이 똑같이 많이 겹쳐요` : `${josa(top[0].n, '이', '가')} 가장 많이 겹쳐요`}</h2><p class="soft">${P.length}명 중 최대 ${m}명이 같은 동을 골랐어요${S.my.length ? '' : '. 내 응답은 아직 없어요'}</p></div>`;
-      h += `<section class="rank"><ol>${R.filter((t) => t.m)
-        .slice(0, 3)
+        : `<div><h2>${m < 2 ? '아직 겹친 곳이 없어요' : `${josa(R[0].d.n, '이', '가')} 가장 좋아요`}</h2><p class="soft">${m < 2 ? '' : `${P.length}명 ${all ? '모두' : `중 ${m}명이`} 갈 수 있는 역이 ${same}곳이에요${R[0].known > 1 && same > 1 ? '. 가장 먼 사람이 덜 걸리는 순서예요' : ''}`}${S.my.length ? '' : `${m < 2 ? '' : '. '}내 응답은 아직 없어요`}</p></div>`;
+      h += `<section class="rank"><ol>${top
         .map(
           (t) =>
-            `<li><button data-a="sel" data-x="${t.k}" aria-pressed="${t.k === cur.k}"><span><b>${t.n}</b><span class="sub">${bestOf(t) || stIn(t)}</span></span><span>${t.m}명</span><i style="--w:${(t.m / P.length) * 100}%"></i></button></li>`,
+            `<li><button data-a="sel" data-x="${t.d.i}" aria-pressed="${t === cur}"><span><b>${t.d.n}</b><span class="sub">${far(t)}</span></span><span>${t.m}명</span><i style="--w:${(t.m / P.length) * 100}%"></i></button></li>`,
         )
         .join('')}</ol></section>
-    <section class="box"><h3>${full}</h3><p>${bo && bo !== '모든 동' ? bo + '에' : ''} 갈 수 있어요: ${cur.who.map(esc).join(', ') || '없음'}${cur.part.length ? `<br><span class="soft">${cur.n}의 다른 동만: ${cur.part.map(esc).join(', ')}</span>` : ''}${no.length ? `<br><span class="soft">어려워요: ${no.map(esc).join(', ')}</span>` : ''}</p>
-    ${host ? `<button class="go" data-a="fix" data-x="${esc(full)}">${ro(cur.n)} 정하기</button>` : ''}</section>
-    ${shopBox(cur)}
+    <section class="box"><h3>${name}</h3><p>갈 수 있어요: ${cur.who.map(esc).join(', ') || '없음'}${no.length ? `<br><span class="soft">어려워요: ${no.map(esc).join(', ')}</span>` : ''}${cur.known ? `<br><span class="soft">${far(cur)} 걸려요${cur.known < cur.m ? ` (출발지를 적은 ${cur.known}명 기준)` : ''}</span>` : ''}</p>
+    ${host ? `<button class="go" data-a="fix" data-x="${esc(name)}">${ro(name)} 정하기</button>` : ''}</section>
+    ${shopBox(cur.d)}
     ${pinsNow().length ? `<section><h3>핀 꽂은 가게와 장소</h3>${pinList()}</section>` : ''}
 `;
     }
     if (view === 'result' && role === 'guest' && !S.final)
       h += '<div class="cta"><button class="b" data-a="again">내 응답 고치기</button></div>';
     else if (view === 'result')
-      h += '<p class="soft end">동 경계: 통계청 2013년 · 역 자료: © OpenStreetMap 기여자</p>';
+      h +=
+        '<p class="soft end">이동 시간은 역 사이 거리로 추정한 값이에요. 버스와 걷는 시간은 빠져 있어요.<br>서울 경계: 통계청 · 역 자료: © OpenStreetMap 기여자</p>';
     $('nav').hidden = role === 'guest';
     $('#hostbtn').hidden = role !== 'guest';
     panel.innerHTML = h;
-    unit = fine();
     overlay();
     colour();
     save();
@@ -992,33 +1020,41 @@ function start(K, G, STATIONS) {
       draft = null;
       draw();
     },
-    all() {
-      push();
-      const s = new Set(S.my);
-      tiles().forEach((t) => t.d.forEach((i) => s.add(i)));
-      setMy(s);
+    from(x) {
+      refill(+x, S.min);
+      fromQ = '';
       draw();
     },
+    min(x) {
+      refill(S.from, +x);
+      draw();
+    },
+    nofrom() {
+      refill(null, S.min);
+      draw();
+      $('#fq').focus();
+    },
     undo() {
-      if (undo.length) S.my = undo.pop();
+      Object.assign(S, undo.pop());
       draw();
     },
     clear() {
       push();
       S.my = [];
+      S.ed = {};
+      S.from = null;
       draw();
     },
     tog(x) {
       push();
-      const t = allT().find((t) => t.k === x),
-        s = new Set(S.my),
-        on = lvl(t, s) < 2;
-      t.d.forEach((i) => (on ? s.add(i) : s.delete(i)));
+      const s = new Set(S.my);
+      if (!s.delete(+x)) s.add(+x);
+      S.ed[x] = s.has(+x);
       setMy(s);
       draw();
     },
     done() {
-      if (!S.my.length) return say('갈 수 있는 곳을 하나 이상 칠해 주세요');
+      if (!S.my.length) return say('갈 수 있는 역을 하나 이상 칠해 주세요');
       if (!S.me.trim()) {
         say('이름을 적어 주세요');
         return $('#me').focus();
@@ -1026,11 +1062,11 @@ function start(K, G, STATIONS) {
       go('result');
     },
     shops(x) {
-      const t = ranked.one(sel, people()) || ranked().R[0];
+      const d = sel != null ? ALLST[sel] : ranked().R[0].d;
       if (shop?.code === x) shop = null;
       else {
-        sel = t.k;
-        askShops(t, x);
+        sel = d.i;
+        askShops(d, x);
       }
       draw();
     },
@@ -1077,7 +1113,7 @@ function start(K, G, STATIONS) {
       draw();
     },
     sel(x) {
-      sel = x;
+      sel = +x;
       draw();
     },
     fix(x) {
@@ -1099,11 +1135,15 @@ function start(K, G, STATIONS) {
     },
   };
   const push = () => {
-    undo.push(S.my.slice());
+    undo.push({ my: S.my.slice(), ed: { ...S.ed }, from: S.from, min: S.min });
     if (undo.length > 50) undo.shift();
   };
   function reset() {
     S.my = [];
+    S.ed = {};
+    S.from = null;
+    S.min = 40;
+    fromQ = '';
     S.other = null;
     S.final = null;
     undo = [];
@@ -1132,6 +1172,10 @@ function start(K, G, STATIONS) {
       q = t.value;
       findSpot();
     }
+    if (t.id === 'fq') {
+      fromQ = t.value;
+      $('#ff').innerHTML = fromList();
+    }
     if (t.id === 'pnm') findPin(t.value);
     if (t.id === 'rg') {
       S.r = +t.value;
@@ -1141,6 +1185,12 @@ function start(K, G, STATIONS) {
       colour();
     }
     save();
+  });
+  panel.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.id === 'fq' && !e.isComposing) {
+      const s = fromHits()[0];
+      if (s) A.from(s.i);
+    }
   });
   panel.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1164,11 +1214,13 @@ function start(K, G, STATIONS) {
     draw();
   });
   /* 손가락 하나: 칠하기 또는 옮기기 · 둘: 확대와 이동 · 휠: 확대 */
-  const at = (x, y) => {
-    const i = document.elementFromPoint(x, y)?.dataset?.i;
-    if (i === undefined) return null;
-    const d = D[+i];
-    return S.mode === 'range' ? (inRange().includes(d) ? dT(d) : null) : fine() ? dT(d) : gT(guOf(d.g));
+  /* 붓: 누른 자리의 역과, 화면에서 손가락 굵기(14px) 안에 든 역. 확대할수록 하나씩 고르게 된다 */
+  const at = (p, wide) => {
+    const l = tiles()
+      .map((d) => [dist(d.p, p), d])
+      .sort((a, b) => a[0] - b[0]);
+    if (!l.length || l[0][0] > Math.max(REACH, 14 * k) || !inSeoul(p)) return [];
+    return l.filter((x, i) => !i || (wide && x[0] < 14 * k)).map((x) => x[1]);
   };
   const loc = (e) => {
     const r = svg.getBoundingClientRect();
@@ -1210,7 +1262,7 @@ function start(K, G, STATIONS) {
     pts.set(e.pointerId, loc(e));
     if (pts.size === 2) {
       if (brush) {
-        S.my = undo.pop() || [];
+        Object.assign(S, undo.pop());
         brush = null;
         colour();
       }
@@ -1221,7 +1273,7 @@ function start(K, G, STATIONS) {
     if (pts.size > 2) return;
     const p = xy(e),
       mk = view === 'make' && S.mode === 'range',
-      t = view === 'paint' && tool === 'paint' ? at(e.clientX, e.clientY) : null;
+      t = view === 'paint' && tool === 'paint' ? at(p, 1) : [];
     act = { t: 'pan', p: loc(e), s: loc(e) };
     if (mk) {
       if (dist(p, [S.c[0] + S.r, S.c[1]]) < 28 * k) act.t = 'size';
@@ -1229,21 +1281,25 @@ function start(K, G, STATIONS) {
         act.t = 'move';
         act.o = [S.c[0] - p[0], S.c[1] - p[1]];
       }
-    } else if (t) {
+    } else if (t.length) {
       act.t = 'brush';
       push();
-      brush = { on: lvl(t, new Set(S.my)) < 2, p: [e.clientX, e.clientY], s: new Set(S.my) };
+      brush = { on: !S.my.includes(t[0].i), p, s: new Set(S.my) };
       dab(t);
     }
     if (act.t !== 'brush') $('#map').classList.add('drag');
   });
   const dab = (t) => {
-    if (!t) return;
-    t.d.forEach((i) => (brush.on ? brush.s.add(i) : brush.s.delete(i)));
+    if (!t.length) return;
+    for (const d of t) {
+      if (brush.on) brush.s.add(d.i);
+      else brush.s.delete(d.i);
+      S.ed[d.i] = brush.on;
+    }
     setMy(brush.s);
     colour();
-    const s = stIn(t);
-    overlay(nameOf(t) + (s ? ' · ' + s : ''));
+    const s = t.length > 1 ? ST.find((d) => t.includes(d)) : t[0];
+    overlay(s.n + (t.length > 1 ? ` 외 ${t.length - 1}곳` : ''));
   };
   svg.addEventListener('pointermove', (e) => {
     if (!pts.has(e.pointerId)) return;
@@ -1272,17 +1328,14 @@ function start(K, G, STATIONS) {
       S.r = Math.min(500, Math.max(50, dist(xy(e), S.c)));
       live();
     } else if (brush) {
-      const [a, b] = brush.p,
-        n = Math.max(1, Math.ceil(Math.hypot(e.clientX - a, e.clientY - b) / 8));
-      let last;
-      for (let i = 1; i <= n; i++) {
-        const t = at(a + ((e.clientX - a) * i) / n, b + ((e.clientY - b) * i) / n);
-        if (t && t.k !== last) {
-          last = t.k;
-          dab(t);
-        }
-      }
-      brush.p = [e.clientX, e.clientY];
+      const a = brush.p,
+        b = xy(e),
+        n = Math.max(1, Math.ceil(dist(a, b) / (8 * k)));
+      const hit = new Set();
+      for (let i = 1; i <= n; i++)
+        for (const d of at([a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n], 1)) hit.add(d);
+      dab([...hit]);
+      brush.p = b;
     }
     act.p = l;
   });
@@ -1332,13 +1385,19 @@ function start(K, G, STATIONS) {
       return draw();
     }
     if (view === 'result') {
-      const t = at(e.clientX, e.clientY);
+      const t = at(p)[0];
       if (t) {
-        sel = t.k;
+        sel = t.i;
         draw();
       }
-    } else if (view === 'paint' && tool === 'paint' && !at(e.clientX, e.clientY))
-      say(D.some((d) => inside(d, p)) ? '정한 범위 밖이에요' : '지금은 서울 안에서만 고를 수 있어요');
+    } else if (view === 'paint' && tool === 'paint' && !at(p, 1).length)
+      say(
+        !inSeoul(p)
+          ? '지금은 서울 안에서만 고를 수 있어요'
+          : S.mode === 'range'
+            ? '정한 범위 밖이에요'
+            : '근처에 역이 없어요. 가까운 역을 눌러주세요',
+      );
     else if (view === 'paint' && tool === 'pin') {
       draft = { x: p[0], y: p[1] };
       draw();

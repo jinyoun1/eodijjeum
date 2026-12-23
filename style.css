@@ -593,3 +593,34 @@ summary {
   display: grid;
   gap: 10px;
 }
+
+/* 역 근처 칸. 색은 불투명하게 칠하고 묶음 전체를 비치게 해서, 멀리서 보면 이음매 없이 이어진다 */
+#land {
+  opacity: 0.68;
+}
+#land path {
+  fill: transparent;
+  stroke: #3b6fb0;
+  stroke-opacity: 0.35;
+  stroke-width: 1;
+}
+#land path.on {
+  stroke: #fff;
+  stroke-opacity: 1;
+  stroke-width: 1.5;
+}
+#land.far path {
+  stroke: none;
+}
+#land.far path.on {
+  stroke: var(--c);
+}
+#land path.off:not(.on) {
+  stroke: none;
+}
+#dots {
+  stroke: #3b6fb0;
+  stroke-opacity: 0.6;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
