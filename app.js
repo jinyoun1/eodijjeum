@@ -33,7 +33,7 @@ async function boot() {
     });
   let G, STATIONS;
   try {
-    [G, STATIONS] = await Promise.all([get('data/areas.json?v=1'), get('data/stations.json?v=1')]);
+    [G, STATIONS] = await Promise.all([get('data/areas.json?v=2'), get('data/stations.json?v=1')]);
   } catch {
     return showSetup(
       '지도 데이터를 읽지 못했어요',
@@ -326,7 +326,7 @@ function start(K, G, STATIONS) {
     say.t = setTimeout(() => e.classList.remove('on'), 2600);
   };
 
-  svg.innerHTML = `<g id="land">${D.map((d) => `<path d="${d.path}" data-i="${d.i}" stroke-width="1.2"/>`).join('')}</g><g pointer-events="none" fill="none" stroke-linejoin="round"><path id="gl" d="${guLine}"/><path id="ring" stroke-width="3"/></g>
+  svg.innerHTML = `<g pointer-events="none"><path id="out" fill-rule="evenodd" d="M-9000-9000H13000V12000H-9000Z${G.o}"/><path id="rim" d="${G.o}"/></g><g id="land">${D.map((d) => `<path d="${d.path}" data-i="${d.i}" stroke-width="1.2"/>`).join('')}</g><g pointer-events="none" fill="none" stroke-linejoin="round"><path id="gl" d="${guLine}"/><path id="ring" stroke-width="3"/></g>
 <g id="ci" pointer-events="none"><circle fill="#1557ff1f" stroke="var(--pin)" stroke-width="4" vector-effect="non-scaling-stroke"/></g><g id="lb"></g><g id="pn"></g>`;
   const P_ = [...$('#land').children];
   $('#gl').style.stroke = 'var(--edge)';
@@ -350,7 +350,8 @@ function start(K, G, STATIONS) {
     return { k: z, x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 - ((top - pad) * z) / 2 };
   }
   /* ---- 카카오맵 연결 ----
-   우리 좌표(x, y)는 10m 단위 평면 좌표. 카카오맵을 먼저 움직이고, 그 결과를 읽어 SVG를 똑같이 맞춘다. */
+   우리 좌표(x, y)는 10m 단위 평면 좌표. 화면의 기준은 cam(가운데 x, y와 배율 k)이고, 카카오맵이 cam을 따라온다.
+   카카오맵 확대 레벨은 정수뿐이라, 가까운 레벨을 띄운 뒤 CSS로 늘리거나 줄여 중간 배율을 채운다. */
   const KX = Math.cos((37.56 * Math.PI) / 180) * 11132;
   const toLL = (x, y) => new K.LatLng(37.705 - y / 11100, 126.76 + x / KX);
   const toXY = (lat, lng) => [(lng - 126.76) * KX, (37.705 - lat) * 11100];
@@ -365,119 +366,207 @@ function start(K, G, STATIONS) {
   });
   const places = new K.services.Places();
   const seoulBounds = () => new K.LatLngBounds(toLL(ALL[0], ALL[3]), toLL(ALL[2], ALL[1]));
-  function sync() {
+  const base$ = $('#kakao');
+  let frame = [0, 0];
+  const unitAt = (P) =>
+    1000 /
+    (P.containerPointFromCoords(toLL(cam.x + 500, cam.y)).x -
+      P.containerPointFromCoords(toLL(cam.x - 500, cam.y)).x);
+  /* 카카오맵을 cam에 맞춘다. 멈췄을 때(still)는 선명한 레벨과 딱 맞는 크기로 정리한다 */
+  function place(still) {
+    const [W, H] = size();
+    let u = unitAt(map.getProjection()),
+      s = u / k;
+    if (still ? s < 0.75 || s >= 1.5 : s < 0.5 || s > 2.4) {
+      const L = Math.min(13, Math.max(1, map.getLevel() - Math.floor(Math.log2(s / 0.75))));
+      if (L !== map.getLevel()) {
+        map.setLevel(L, { animate: false });
+        u = unitAt(map.getProjection());
+        s = u / k;
+      }
+    }
+    const need = [Math.ceil(W / s) + 4, Math.ceil(H / s) + 4];
+    if (still ? need[0] !== frame[0] || need[1] !== frame[1] : need[0] > frame[0] || need[1] > frame[1]) {
+      frame = still ? need : need.map((v) => Math.ceil(v * 1.35));
+      Object.assign(base$.style, {
+        width: frame[0] + 'px',
+        height: frame[1] + 'px',
+        left: (W - frame[0]) / 2 + 'px',
+        top: (H - frame[1]) / 2 + 'px',
+      });
+      map.relayout();
+    }
+    map.setCenter(toLL(cam.x, cam.y));
+    align();
+    if (still) svg.style.setProperty('--logo', s);
+  }
+  /* 카카오맵이 실제로 그린 위치를 읽어, 남은 어긋남까지 CSS로 맞춘다 */
+  function align() {
     const P = map.getProjection(),
-      [W, H] = size(),
-      o = P.coordsFromContainerPoint(new K.Point(W / 2, H / 2)),
+      o = P.coordsFromContainerPoint(new K.Point(frame[0] / 2, frame[1] / 2)),
       [x, y] = toXY(o.getLat(), o.getLng());
-    const a = P.containerPointFromCoords(toLL(x - 500, y)),
-      b = P.containerPointFromCoords(toLL(x + 500, y));
-    k = 1000 / (b.x - a.x);
-    vb = [x - (W * k) / 2, y - (H * k) / 2, W * k, H * k];
-    cam = { ...cam, k, x, y };
+    base$.style.transform = `translate(${(x - cam.x) / k}px,${(y - cam.y) / k}px) scale(${unitAt(P) / k})`;
+  }
+  function look(c) {
+    const [W, H] = size();
+    k = Math.min(aim(ALL).k * 1.25, Math.max(0.05, c.k));
+    cam = {
+      k,
+      x: Math.min(ALL[2], Math.max(ALL[0], c.x)),
+      y: Math.min(ALL[3], Math.max(ALL[1], c.y)),
+    };
+    vb = [cam.x - (W * k) / 2, cam.y - (H * k) / 2, W * k, H * k];
+  }
+  let motion = 0;
+  const halt = () => {
+    cancelAnimationFrame(motion);
+    motion = 0;
+  };
+  /* 카카오맵과 SVG를 같은 프레임에 함께 옮긴다. 따로 옮기면 칠한 칸이 지도에서 미끄러져 보인다 */
+  const show = (still) => {
     svg.setAttribute('viewBox', vb.join(' '));
-  }
-  /* 카카오맵 레벨은 정수라서, 원하는 배율이 다 들어오는 가장 가까운 레벨을 고른다 */
-  const levelFor = (z) => Math.min(12, Math.max(1, map.getLevel() + Math.ceil(Math.log2(z / k) - 0.25)));
-  const snapK = (z) => k * 2 ** (levelFor(z) - map.getLevel());
+    place(still);
+  };
+  const render = () => {
+    show(false);
+    const turned = unit !== fine();
+    colour(!turned);
+    if (turned) {
+      unit = fine();
+      overlay();
+    }
+    clearTimeout(soon.t);
+    soon.t = setTimeout(settle, 200);
+  };
+  /* 바로 옮기기 */
   function put(c) {
-    const L = levelFor(c.k);
-    if (L !== map.getLevel()) map.setLevel(L, { animate: false });
-    map.setCenter(toLL(Math.min(ALL[2], Math.max(ALL[0], c.x)), Math.min(ALL[3], Math.max(ALL[1], c.y))));
-    cam = {};
-    sync();
+    halt();
+    look(c);
+    show(true);
   }
-  function fit() {
+  /* 부드럽게 옮기기 */
+  function glide(c) {
+    if (matchMedia('(prefers-reduced-motion:reduce)').matches) return (put(c), soon());
+    halt();
+    const a = { ...cam },
+      t0 = performance.now(),
+      z = Math.log(c.k / a.k);
+    const step = (t) => {
+      const p = Math.min(1, Math.max(0, (t - t0) / 320)),
+        e = 1 - (1 - p) ** 3,
+        nk = a.k * Math.exp(z * e),
+        w = Math.abs(z) < 0.01 ? e : (nk - a.k) / (c.k - a.k);
+      look({ k: nk, x: a.x + (c.x - a.x) * w, y: a.y + (c.y - a.y) * w });
+      if (p === 1 && c.home) cam.home = 1;
+      motion = p < 1 ? requestAnimationFrame(step) : 0;
+      render();
+    };
+    motion = requestAnimationFrame(step);
+  }
+  const home = () => {
     const R = S.r * 1.7;
-    put(
-      aim(
+    return {
+      ...aim(
         S.mode === 'range'
           ? view === 'make'
             ? [S.c[0] - R, S.c[1] - R, S.c[0] + R, S.c[1] + R]
             : box(inRange())
           : ALL,
       ),
-    );
+      home: 1,
+    };
+  };
+  function fit() {
+    put(home());
     cam.home = 1;
   }
-  /* step: -1 확대, +1 축소. 누른 자리(px, py)를 고정한 채 한 단계 */
-  const zoomStep = (px, py, step) => {
-    const L = Math.min(levelFor(aim(ALL).k), Math.max(2, map.getLevel() + step));
-    if (L === map.getLevel()) return;
-    map.setLevel(L, { animate: false, anchor: toLL(vb[0] + px * k, vb[1] + py * k) });
-    cam = {};
-    sync();
-    soon();
+  /* 누른 자리(px, py)를 붙잡은 채 배율만 바꾼 cam */
+  const around = (px, py, nk) => {
+    const [W, H] = size();
+    nk = Math.min(aim(ALL).k * 1.25, Math.max(0.05, nk));
+    return {
+      k: nk,
+      x: vb[0] + px * k - (px - W / 2) * nk,
+      y: vb[1] + py * k - (py - H / 2) * nk,
+    };
+  };
+  /* 휠은 목표 배율만 바꾸고, 화면이 매 프레임 조금씩 따라간다 */
+  let aimK = 0,
+    aimAt = [0, 0];
+  const roll = (px, py, f) => {
+    aimK = Math.min(aim(ALL).k * 1.25, Math.max(0.05, (motion && aimK ? aimK : k) * f));
+    aimAt = [px, py];
+    if (motion && roll.on) return;
+    halt();
+    roll.on = true;
+    const step = () => {
+      const d = Math.log(aimK / k),
+        end = Math.abs(d) < 0.004;
+      look(around(...aimAt, end ? aimK : k * Math.exp(d * 0.22)));
+      motion = end ? 0 : requestAnimationFrame(step);
+      if (end) {
+        roll.on = false;
+        aimK = 0;
+      }
+      render();
+    };
+    motion = requestAnimationFrame(step);
   };
   const pan = (dx, dy) => {
-    put({ k, x: cam.x - dx * k, y: cam.y - dy * k });
+    look({ k, x: cam.x - dx * k, y: cam.y - dy * k });
     soon();
   };
-  for (const x of ['center_changed', 'zoom_changed', 'idle'])
-    K.event.addListener(map, x, () => {
-      const h = cam?.home;
-      sync();
-      cam.home = h;
-      if (!raf)
-        raf = requestAnimationFrame(() => {
-          raf = 0;
-          colour();
-        });
-    });
-  /* 움직이는 동안은 지도만, 멈추면 목록까지 다시 그림 */
+  for (const x of ['zoom_changed', 'idle']) K.event.addListener(map, x, align);
+  /* 움직이는 동안은 지도와 이름표만, 멈추면 선명하게 정리하고 목록까지 다시 그림 */
   const soon = () => {
     if (!raf)
       raf = requestAnimationFrame(() => {
         raf = 0;
-        colour();
-        if (unit !== fine()) {
-          unit = fine();
-          overlay();
-        }
+        render();
       });
-    clearTimeout(soon.t);
-    soon.t = setTimeout(() => {
-      if (
-        S.mode === 'open' &&
-        view !== 'make' &&
-        !draft &&
-        !pts.size &&
-        !/me|nm/.test(document.activeElement?.id || '-')
-      ) {
-        draw.list = !!$('#dl')?.open;
-        draw();
-      }
-    }, 260);
   };
-  function colour() {
-    const T = allT(),
+  const settle = () => {
+    if (motion || pts.size) return (soon.t = setTimeout(settle, 120));
+    show(true);
+    colour();
+    if (S.mode === 'open' && view !== 'make' && !draft && !/me|nm/.test(document.activeElement?.id || '-')) {
+      draw.list = !!$('#dl')?.open;
+      draw();
+    }
+  };
+  let memo = null;
+  /* light: 칠한 색은 그대로 두고 이름표와 핀만 새 배율에 맞춤 */
+  function colour(light) {
+    if (light && !memo) light = false;
+    const T = light ? memo.T : allT(),
       my = new Set(S.my),
       fills = new Array(D.length).fill(null),
-      hot = {},
-      num = {};
+      num = light ? memo.num : {};
     const gu = T[0].k[0] === 'g',
       res = view === 'result',
-      P = res ? people() : null,
+      P = res && !light ? people() : null,
       N = P?.length;
     const mix = (f) =>
         f <= 0 ? 'transparent' : `color-mix(in srgb,var(--paint) ${Math.round(f * 64)}%,transparent)`,
       dim = 'rgb(255 255 255/.6)';
-    for (const t of T) {
-      const f =
-        view === 'make'
-          ? S.mode === 'range'
-            ? 0.55
-            : 0
-          : res
-            ? ((num[t.k] = score(t, P).m) / N) ** 1.4
-            : [0, 0.45, 1][lvl(t, my)];
-      hot[t.k] = f > 0.55;
-      for (const i of t.d) fills[i] = mix(f);
-    }
-    P_.forEach((e, i) => {
-      e.style.fill = fills[i] || (view === 'make' ? 'transparent' : dim);
-      e.style.stroke = gu ? 'none' : 'var(--edge)';
-    });
+    if (!light)
+      for (const t of T) {
+        const f =
+          view === 'make'
+            ? S.mode === 'range'
+              ? 0.55
+              : 0
+            : res
+              ? ((num[t.k] = score(t, P).m) / N) ** 1.4
+              : [0, 0.45, 1][lvl(t, my)];
+        for (const i of t.d) fills[i] = mix(f);
+      }
+    if (!light)
+      P_.forEach((e, i) => {
+        e.style.fill = fills[i] || (view === 'make' ? 'transparent' : dim);
+        e.style.stroke = gu ? 'none' : 'var(--edge)';
+      });
+    memo = { T, num };
     $('#gl').style.strokeWidth = gu ? 1.8 : 3;
     const st = sel && res && !gu && T.find((t) => t.k === sel);
     $('#ring').setAttribute('d', st ? D[st.d[0]].path : '');
@@ -808,10 +897,10 @@ function start(K, G, STATIONS) {
         ? DROP +
           '<path d="M0-13.2C-4.2-16.4-6.8-18.8-6.8-21.9A3.6 3.6 0 0 1 0-23.6 3.6 3.6 0 0 1 6.8-21.9C6.8-18.8 4.2-16.4 0-13.2Z" fill="#fff"/>'
         : PIN;
-  const homeK = () => snapK(aim(box(inRange())).k),
+  const homeK = () => aim(box(inRange())).k,
     close = () => (S.mode === 'range' ? k < homeK() * 0.85 : k < NEAR);
   const toPin = (p) => {
-    put({ k: Math.min(k, S.mode === 'range' ? homeK() * 0.5 : 0.8), x: p.x, y: p.y });
+    glide({ k: Math.min(k, S.mode === 'range' ? homeK() * 0.5 : 0.8), x: p.x, y: p.y });
     scrollTo(0, 0);
   };
   const setMy = (s) => {
@@ -857,7 +946,7 @@ function start(K, G, STATIONS) {
       const s = pinHits[x];
       draft = { x: s.p[0], y: s.p[1], kid: s.id };
       pinHits = [];
-      put({ k, x: s.p[0], y: s.p[1] });
+      glide({ k, x: s.p[0], y: s.p[1] });
       draw();
       $('#pnm').value = s.n;
       $('#pu').value = s.u || '';
@@ -865,14 +954,14 @@ function start(K, G, STATIONS) {
     },
     zin() {
       const [W, H] = size();
-      zoomStep(W / 2, H / 2, -1);
+      glide(around(W / 2, H / 2, k * 0.55));
     },
     zout() {
       const [W, H] = size();
-      zoomStep(W / 2, H / 2, 1);
+      glide(around(W / 2, H / 2, k / 0.55));
     },
     fit() {
-      fit();
+      glide(home());
       sel = null;
       draw();
     },
@@ -1111,6 +1200,8 @@ function start(K, G, STATIONS) {
   };
   svg.addEventListener('pointerdown', (e) => {
     if (e.button) return;
+    halt();
+    roll.on = false;
     e.preventDefault();
     document.activeElement?.blur?.();
     try {
@@ -1124,7 +1215,7 @@ function start(K, G, STATIONS) {
         colour();
       }
       act = null;
-      pinch = { ...two(), z: 1 };
+      pinch = two();
       return;
     }
     if (pts.size > 2) return;
@@ -1161,15 +1252,9 @@ function start(K, G, STATIONS) {
     if (pinch) {
       if (pts.size < 2) return;
       const n = two();
-      pan(n.x - pinch.x, n.y - pinch.y);
-      n.z = (pinch.z * n.d) / pinch.d;
-      if (n.z > 1.45) {
-        zoomStep(n.x, n.y, -1);
-        n.z /= 2;
-      } else if (n.z < 0.69) {
-        zoomStep(n.x, n.y, 1);
-        n.z *= 2;
-      }
+      const c = around(pinch.x, pinch.y, (k * pinch.d) / n.d);
+      look({ k: c.k, x: c.x - (n.x - pinch.x) * c.k, y: c.y - (n.y - pinch.y) * c.k });
+      soon();
       pinch = n;
       return;
     }
@@ -1252,7 +1337,9 @@ function start(K, G, STATIONS) {
         sel = t.k;
         draw();
       }
-    } else if (view === 'paint' && tool === 'pin') {
+    } else if (view === 'paint' && tool === 'paint' && !at(e.clientX, e.clientY))
+      say(D.some((d) => inside(d, p)) ? '정한 범위 밖이에요' : '지금은 서울 안에서만 고를 수 있어요');
+    else if (view === 'paint' && tool === 'pin') {
       draft = { x: p[0], y: p[1] };
       draw();
       setTimeout(() => $('#pnm')?.focus(), 0);
@@ -1260,20 +1347,13 @@ function start(K, G, STATIONS) {
   };
   svg.addEventListener('pointerup', (e) => end(e));
   svg.addEventListener('pointercancel', (e) => end(e, 1));
-  let roll = 0,
-    rolled = 0;
   svg.addEventListener(
     'wheel',
     (e) => {
       e.preventDefault();
-      const now = Date.now();
-      if (now - rolled < 130) return;
-      roll += e.deltaY * (e.deltaMode === 1 ? 16 : 1) * (e.ctrlKey ? 5 : 1);
-      if (Math.abs(roll) < 50) return;
-      const p = loc(e);
-      zoomStep(p[0], p[1], roll < 0 ? -1 : 1);
-      roll = 0;
-      rolled = now;
+      const d = e.deltaY * (e.deltaMode === 1 ? 16 : 1),
+        p = loc(e);
+      roll(p[0], p[1], Math.exp(Math.max(-120, Math.min(120, d)) * (e.ctrlKey ? 0.012 : 0.0028)));
     },
     { passive: false },
   );
@@ -1302,15 +1382,13 @@ function start(K, G, STATIONS) {
   be(role);
   view = route().v;
   if (view === 'make') base = { mode: S.mode, c: S.c, cn: S.cn, r: S.r };
-  sync();
   fit();
   draw();
   locatePins();
   const obs = new ResizeObserver(() => {
     const h = !cam || cam.home,
       c = { ...cam };
-    map.relayout();
-    sync();
+    frame = [0, 0];
     if (h) fit();
     else put(c);
     colour();
