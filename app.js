@@ -33,7 +33,7 @@ async function boot() {
     });
   let G, STATIONS;
   try {
-    [G, STATIONS] = await Promise.all([get('data/areas.json'), get('data/stations.json')]);
+    [G, STATIONS] = await Promise.all([get('data/areas.json?v=1'), get('data/stations.json?v=1')]);
   } catch {
     return showSetup(
       '지도 데이터를 읽지 못했어요',

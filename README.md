@@ -42,3 +42,7 @@ JavaScript 키는 웹 페이지에 그대로 드러나는 키라서, 등록한 �
 | `config.js` | 카카오 JavaScript 키 |
 | `data/areas.json` | 서울 구/동 경계 (통계청 2013년, southkorea/seoul-maps) |
 | `data/stations.json` | 역 이름과 위치 (© OpenStreetMap 기여자, ODbL) |
+
+## 고친 뒤에
+
+`app.js`, `style.css`, `config.js`를 바꾸면 `index.html`에 있는 `?v=` 숫자를 하나 올립니다. 그래야 브라우저가 예전 파일 대신 새 파일을 받습니다.
