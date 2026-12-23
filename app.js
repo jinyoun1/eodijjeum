@@ -180,10 +180,19 @@ function start(K, G) {
     return new Set(D.filter((s) => t[s.i] <= min).map((s) => s.i));
   };
   const MINS = [20, 30, 40, 50, 60];
+  /* 서버 주소(api.js)가 비어 있으면 예시 친구들과 이 기기 안에서만 도는 미리보기가 된다 */
+  const SERVER = (window.EODI_SERVER || '').replace(/\/+$/, '');
+  let room = null; /* { id, member, token, state } 서버에 있는 약속과 그 안의 나 */
   /* 핀 색: 사람마다 하나. 칠하는 색(주황)과 헷갈리지 않는 색만 쓴다. 순서는 주최자, 친구, 예시 친구들 */
   const HUES = ['#1557ff', '#d81b72', '#0b7a43', '#7b2fd0', '#8a5a00', '#00818f'];
   const hue = (p) =>
-    HUES[(p.mine ? ['host', 'guest'].indexOf(p.mine) : 2 + F.findIndex((f) => f.n === p.by)) % HUES.length];
+    HUES[
+      (SERVER
+        ? (p.m || room?.member || 1) - 1
+        : p.mine
+          ? ['host', 'guest'].indexOf(p.mine)
+          : 2 + F.findIndex((f) => f.n === p.by)) % HUES.length
+    ];
   const DROP = (c) =>
       `<path d="M0 0C-1.2 0-2.1-.6-2.9-1.5L-10.4-11.6A13.4 13.4 0 1 1 10.4-11.6L2.9-1.5C2.1-.6 1.2 0 0 0Z" fill="${c}" stroke="#fff" stroke-width="1.6" paint-order="stroke"/>`,
     PIN = (c) => DROP(c) + `<circle cy="-20" r="5.2" fill="#fff"/>`;
@@ -216,8 +225,9 @@ function start(K, G) {
     other: null,
   };
   try {
-    const o = JSON.parse(localStorage.eodijjeumYeok || 'null');
-    if (o && Array.isArray(o.my)) S = { ...S, ...o };
+    const o = SERVER ? null : JSON.parse(localStorage.eodijjeumYeok || 'null');
+    if (SERVER) S = { ...S, name: '', pins: [], me: localStorage.eodijjeumMe || '' };
+    else if (o && Array.isArray(o.my)) S = { ...S, ...o };
     else {
       /* 동을 칠하던 이전 버전: 칠한 곳은 단위가 달라 버리고 약속과 핀만 가져온다 */
       const old = JSON.parse(localStorage.eodijjeumKakao || 'null');
@@ -234,18 +244,19 @@ function start(K, G) {
     k = 1,
     cam = null,
     q = '',
-    role = /^#join/.test(location.hash) ? 'guest' : 'host',
+    role = !SERVER && /^#join/.test(location.hash) ? 'guest' : 'host',
     base = null; /* base: 만들기에서 고치는 동안 지켜 둘 원래 설정 */
   const NEAR = 3.4; /* 이보다 확대하면 핀과 역마다의 인원수를 다 보여준다 */
   /* 카카오 검색에서 고른 핀은 장소 ID, 링크, 사용자가 확인한 이름만 남기고 좌표는 저장하지 않는다 */
   const save = () => {
+    if (SERVER) return keepMe();
     const pins = S.pins.map((p) => (p.kid ? { ...p, x: undefined, y: undefined } : p));
     try {
       localStorage.eodijjeumYeok = JSON.stringify({ ...S, pins, ...(base || {}) });
     } catch {}
   };
   /* 예시 핀은 '대략 정했어요'에서만, 직접 꽂은 핀은 어디서나 보인다 */
-  const pinsNow = () => (S.mode === 'range' ? S.pins : S.pins.filter((p) => p.mine));
+  const pinsNow = () => (SERVER || S.mode === 'range' ? S.pins : S.pins.filter((p) => p.mine));
   /* 같은 기기에서 역할을 바꾸면 내 응답과 상대 응답을 맞바꿈 */
   const be = (x) => {
     role = x;
@@ -263,10 +274,12 @@ function start(K, G) {
     }
   };
   /* 칸이 늘거나 시간표가 바뀌었을 수 있으니, 출발역으로 칠한 곳은 열 때마다 다시 계산한다 */
-  if (S.from != null) {
+  const recount = () => {
+    if (S.from == null || S.mode === 'range') return;
     const b = reach(S.from, S.min);
     S.my = D.map((d) => d.i).filter((i) => S.ed[i] ?? b.has(i));
-  }
+  };
+  recount();
   for (const p of S.pins) {
     if (p.mine === 1) p.mine = 'host';
     if (p.me === true) {
@@ -298,30 +311,170 @@ function start(K, G) {
         );
   /* from: 이동 시간을 견줄 출발역. 이미 근처로 정한 약속에서는 쓰지 않는다 */
   const start$ = (i) => (S.mode === 'open' ? i : null);
-  const people = () => [
-    ...F.map((f) => ({ n: f.n, s: friendSet(f), from: start$(f.from) })),
-    ...(S.other?.my.length
-      ? [
-          {
-            n: S.other.me.trim() || (role === 'host' ? '친구' : '주최자'),
-            s: new Set(S.other.my),
-            from: start$(S.other.from),
-          },
-        ]
-      : []),
-    ...(S.my.length ? [{ n: S.me.trim() || '나', s: new Set(S.my), from: start$(S.from) }] : []),
-  ];
+  const people = () =>
+    SERVER
+      ? mates()
+      : [
+          ...F.map((f) => ({ n: f.n, s: friendSet(f), from: start$(f.from) })),
+          ...(S.other?.my.length
+            ? [
+                {
+                  n: S.other.me.trim() || (role === 'host' ? '친구' : '주최자'),
+                  s: new Set(S.other.my),
+                  from: start$(S.other.from),
+                },
+              ]
+            : []),
+          ...(S.my.length ? [{ n: S.me.trim() || '나', s: new Set(S.my), from: start$(S.from) }] : []),
+        ];
+  const mates = () =>
+    room.state.members
+      .filter((m) => m.done)
+      .map((m) => ({
+        n: m.id === room.member ? S.me.trim() || m.name || '나' : m.name || (m.id === 1 ? '주최자' : '친구'),
+        s: new Set(m.spots),
+      }));
   const about = (t) => Math.max(5, Math.round(t / 5) * 5);
+  /* ---- 서버 연결 ---- 약속마다 내 번호, 토큰, 칠한 곳, 출발역을 이 기기에 둔다. 출발역은 서버에 보내지 않는다 */
+  const WHY = {
+    offline: '연결이 끊겼어요. 잠시 뒤 다시 해보세요',
+    no_room: '없어졌거나 주소가 잘못된 약속이에요',
+    room_full: '한 약속에는 30명까지 참여할 수 있어요',
+    pins_full: '핀은 60개까지 꽂을 수 있어요',
+    too_many: '오늘 쓸 수 있는 만큼 다 썼어요. 내일 다시 해보세요',
+    bad_token: '이 기기에서 참여한 기록을 찾지 못했어요. 새로고침해 주세요',
+    no_key: '이동 시간은 아직 준비 중이에요',
+    kakao_key: '이동 시간은 아직 준비 중이에요',
+  };
+  const why = (e) => WHY[e.message] || '문제가 생겼어요. 잠시 뒤 다시 해보세요';
+  const call = async (method, path, body, more) => {
+    let r;
+    try {
+      r = await fetch(SERVER + path, {
+        method,
+        headers: {
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+          ...(room?.token ? { Authorization: 'Bearer ' + room.token } : {}),
+          ...more,
+        },
+        body: body && JSON.stringify(body),
+      });
+    } catch {
+      throw Error('offline');
+    }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw Error(d.error || 'server');
+    return d;
+  };
+  const shelf = () => {
+    try {
+      return JSON.parse(localStorage.eodijjeumRooms || '{}');
+    } catch {
+      return {};
+    }
+  };
+  const keepMe = () => {
+    if (!room) return;
+    const all = shelf();
+    const { me, my, ed, from, min } = S;
+    all[room.id] = {
+      member: room.member,
+      token: room.token,
+      me,
+      my,
+      ed,
+      from,
+      min,
+      name: room.state?.plan.name,
+      at: Date.now(),
+    };
+    const l = Object.entries(all).sort((a, b) => b[1].at - a[1].at);
+    try {
+      localStorage.eodijjeumRooms = JSON.stringify(Object.fromEntries(l.slice(0, 20)));
+      if (S.me.trim()) localStorage.eodijjeumMe = S.me.trim();
+    } catch {}
+  };
+  const spots$ = {}; /* 카카오에서 고른 핀의 위치. 이 화면이 열려 있는 동안만 기억한다 */
+  const mate = (id) => room?.state.members.find((m) => m.id === id);
+  const answered = () => !!mate(room?.member)?.done;
+  /* 서버에서 받은 약속을 화면 상태로 옮긴다 */
+  const apply = (st) => {
+    room.state = st;
+    S = { ...S, ...st.plan, final: st.final };
+    S.pins = st.pins.map((p) => {
+      const at = p.kid ? spots$[p.kid] : [p.x, p.y],
+        mine = p.member === room.member;
+      return {
+        id: p.id,
+        m: p.member,
+        n: p.n,
+        u: p.u,
+        kid: p.kid,
+        x: at?.[0],
+        y: at?.[1],
+        by: mate(p.member)?.name || (p.member === 1 ? '주최자' : '친구'),
+        mine: mine ? role : null,
+        l: p.likes.filter((m) => m !== room.member).length,
+        [role]: p.likes.includes(room.member) ? 1 : 0,
+      };
+    });
+    locatePins();
+  };
+  const join = async () => {
+    if (room.token) return;
+    const j = await call('POST', `/rooms/${room.id}/join`, { name: S.me.trim() });
+    Object.assign(room, j);
+    keepMe();
+  };
+  /* 바꾸는 요청은 한 번에 하나씩. 성공하면 최신 약속으로 화면을 맞춘다 */
+  let busy = false;
+  const send = async (method, path, body) => {
+    if (busy) return false;
+    busy = true;
+    try {
+      await join();
+      apply(await call(method, `/rooms/${room.id}${path}`, body));
+      return true;
+    } catch (e) {
+      say(why(e));
+      return false;
+    } finally {
+      busy = false;
+    }
+  };
+  /* 다른 사람의 응답은 10초마다 확인한다. 화면을 안 보고 있으면 쉰다 */
+  const poll = async () => {
+    if (!room?.state || busy || document.hidden || view === 'make') return;
+    try {
+      const st = await call('GET', '/rooms/' + room.id);
+      if (busy || view === 'make' || JSON.stringify(st) === JSON.stringify(room.state)) return;
+      apply(st);
+      if (
+        motion ||
+        pts.size ||
+        draft ||
+        tool === 'pin' ||
+        card != null ||
+        document.activeElement?.tagName === 'INPUT'
+      )
+        colour();
+      else {
+        draw.list = !!$('#dl')?.open;
+        draw();
+      }
+    } catch {}
+  };
   /* 역 하나의 인원과, 그중 출발지를 아는 사람의 가장 긴 이동 시간 */
   const score = (d, P) => {
     const who = P.filter((p) => p.s.has(d.i)),
-      t = who.filter((p) => p.from != null).map((p) => times(p.from)[d.i]);
+      t = who.filter((p) => p.from != null).map((p) => times(p.from)[d.i]),
+      f = room?.state.far[d.i];
     return {
       d,
       m: who.length,
       who: who.map((p) => p.n),
-      far: t.length ? Math.max(...t) : 0,
-      known: t.length,
+      far: f ? f[0] : t.length ? Math.max(...t) : 0,
+      known: f ? f[1] : t.length,
     };
   };
   /* 많이 겹친 순서. 같으면 가장 먼 사람이 덜 걸리는 곳(5분 단위), 그다음 많이 찾는 역 */
@@ -350,7 +503,7 @@ function start(K, G) {
   };
 
   svg.innerHTML = `<g pointer-events="none"><path id="out" fill-rule="evenodd" d="M-9000-9000H13000V12000H-9000Z${G.o}"/></g><g id="land">${D.map((d) => `<path d="${d.path}"/>`).join('')}</g><g pointer-events="none" fill="none" stroke-linejoin="round"><path id="rim" d="${G.o}"/><path id="dots"/><path id="ring" stroke-width="3"/></g>
-<g id="ci" pointer-events="none"><circle fill="#1557ff1f" stroke="var(--pin)" stroke-width="4" vector-effect="non-scaling-stroke"/></g><g id="lb"></g><g id="pn"></g>`;
+<g id="way" pointer-events="none"></g><g id="ci" pointer-events="none"><circle fill="#1557ff1f" stroke="var(--pin)" stroke-width="4" vector-effect="non-scaling-stroke"/></g><g id="lb"></g><g id="pn"></g>`;
   const P_ = [...$('#land').children];
   $('#ring').style.stroke = 'var(--ink)';
 
@@ -559,6 +712,7 @@ function start(K, G) {
       S.mode === 'open' &&
       view !== 'make' &&
       !draft &&
+      card == null &&
       tool !== 'pin' &&
       document.activeElement?.tagName !== 'INPUT'
     ) {
@@ -614,7 +768,8 @@ function start(K, G) {
           .join(''),
       );
     memo = { T, num, top };
-    $('#ring').setAttribute('d', sel != null && res ? ALLST[sel].path : '');
+    const ringed = res ? sel : view === 'paint' ? card : null;
+    $('#ring').setAttribute('d', ringed != null ? ALLST[ringed].path : '');
     const ci = $('#ci'),
       mk = view === 'make' && S.mode === 'range';
     ci.style.display = mk ? '' : 'none';
@@ -719,7 +874,7 @@ function start(K, G) {
       ? `<ul>${pinsNow()
           .map(
             (p) =>
-              `<li class="pin"><span><button class="lk pl" data-a="seepin" data-x="${p.id}">${esc(p.n)}</button><br><span class="soft"><i class="who" style="background:${hue(p)}"></i>${p.mine === role ? '내가' : esc(josa(p.by === '나' ? (role === 'host' ? '친구' : '주최자') : p.by, '이', '가'))} 추천${p.id < 3 ? ' (예시)' : ''}${/^https?:\/\//.test(p.u) ? ` · <a href="${esc(p.u)}" target="_blank" rel="noopener">링크 보기</a>` : ''}</span></span><span class="row">${p.mine === role && view !== 'result' ? `<button class="b" data-a="unpin" data-x="${p.id}">빼기</button>` : ''}${view === 'result' ? `<span class="soft">좋아요 ${likes(p)}</span>${role === 'host' ? `<button class="b" data-a="fix" data-x="${esc(p.n)}">정하기</button>` : ''}` : `<button class="b" data-a="like" data-x="${p.id}" aria-pressed="${!!p[role]}">좋아요 ${likes(p)}</button>`}</span></li>`,
+              `<li class="pin"><span><button class="lk pl" data-a="seepin" data-x="${p.id}">${esc(p.n)}</button><br><span class="soft"><i class="who" style="background:${hue(p)}"></i>${p.mine === role ? '내가' : esc(josa(p.by === '나' ? (role === 'host' ? '친구' : '주최자') : p.by, '이', '가'))} 추천${!SERVER && p.id < 3 ? ' (예시)' : ''}${/^https?:\/\//.test(p.u) ? ` · <a href="${esc(p.u)}" target="_blank" rel="noopener">링크 보기</a>` : ''}</span></span><span class="row">${p.mine === role && view !== 'result' ? `<button class="b" data-a="unpin" data-x="${p.id}">빼기</button>` : ''}${view === 'result' ? `<span class="soft">좋아요 ${likes(p)}</span>${role === 'host' ? `<button class="b" data-a="fix" data-x="${esc(p.n)}">정하기</button>` : ''}` : `<button class="b" data-a="like" data-x="${p.id}" aria-pressed="${!!p[role]}">좋아요 ${likes(p)}</button>`}</span></li>`,
           )
           .join('')}</ul>`
       : '<p class="soft">아직 꽂힌 핀이 없어요.</p>';
@@ -892,18 +1047,149 @@ function start(K, G) {
     push();
     S.from = from;
     S.min = min;
-    const b = reach(from, min);
-    S.my = D.map((d) => d.i).filter((i) => S.ed[i] ?? b.has(i));
+    recount();
+    if (from == null && S.mode === 'open') S.my = D.map((d) => d.i).filter((i) => S.ed[i]);
   };
-  /* 카카오맵 길찾기 화면(대중교통)을 여는 공식 링크. 실제 시간은 그 화면에서 확인한다 */
+  /* 카카오맵 길찾기 화면을 여는 공식 링크 */
   const spot = (s) => {
     const p = toLL(...s.p);
     return `${encodeURIComponent(s.n)},${p.getLat().toFixed(6)},${p.getLng().toFixed(6)}`;
   };
-  const mineTo = (d) =>
-    S.mode !== 'open' || S.from == null || S.from === d.i
-      ? ''
-      : `<p>나는 ${ALLST[S.from].n}에서 약 ${about(times(S.from)[d.i])}분 · <a href="https://map.kakao.com/link/by/traffic/${spot(ALLST[S.from])}/${spot(d)}" target="_blank" rel="noopener">카카오맵에서 실제 경로 보기</a></p>`;
+  /* ---- 이동 시간 ---- 카카오에서 그때그때 받아 보여주기만 하고 저장하지 않는다 */
+  const WAYS = [
+    ['transit', '지하철·버스', 'traffic'],
+    ['car', '택시', 'car'],
+    ['bike', '자전거', 'bicycle'],
+  ];
+  let card = null /* 칠하기 화면에서 눌러 본 곳 */,
+    trip = null; /* { from, to, got: { 수단: 경로 | 'wait' | 'none' | 'fail' }, pick } */
+  const long = (sec) => {
+    const m = Math.max(1, Math.round(sec / 60));
+    return m < 60 ? m + '분' : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}`;
+  };
+  const ask = (to) => {
+    if (S.from == null || S.from === to) return (trip = null);
+    if (trip?.to === to && trip.from === S.from) return;
+    const mine = (trip = { from: S.from, to, got: {}, pick: null, err: '' });
+    if (!SERVER) return;
+    const ll = (s) => {
+      const p = toLL(...s.p);
+      return p.getLng().toFixed(6) + ',' + p.getLat().toFixed(6);
+    };
+    for (const [w] of WAYS) mine.got[w] = 'wait';
+    const done = () => {
+      if (trip !== mine) return;
+      const e = $('#trip');
+      if (e) e.innerHTML = tripBox(ALLST[to]);
+    };
+    join()
+      .then(() =>
+        Promise.all(
+          WAYS.map(async ([w]) => {
+            try {
+              const d = await call('GET', `/rooms/${room.id}/route?mode=${w}&to=${ll(ALLST[to])}`, null, {
+                'X-From': ll(ALLST[mine.from]),
+              });
+              mine.got[w] = d.route || 'none';
+            } catch (e) {
+              mine.got[w] = 'fail';
+              mine.err = why(e);
+            }
+            done();
+          }),
+        ),
+      )
+      .catch((e) => {
+        for (const [w] of WAYS) mine.got[w] = 'fail';
+        mine.err = why(e);
+        done();
+      });
+  };
+  const STEP = { walk: '도보', subway: '지하철', bus: '버스' };
+  const tripBox = (d) => {
+    if (S.from == null) return '';
+    if (S.from === d.i) return '<p class="soft">내가 출발하는 곳이에요.</p>';
+    if (!trip || trip.to !== d.i) return '<button class="b" data-a="mytrip">내가 가는 시간 보기</button>';
+    const cell = ([w, n]) => {
+      const g = trip.got[w],
+        est = w === 'transit' && (!g || g === 'fail' || g === 'none');
+      const [a, b] =
+        g === 'wait'
+          ? ['…', '']
+          : est
+            ? [`약 ${about(times(S.from)[d.i])}분`, '시간표 기준']
+            : !g || g === 'fail' || g === 'none'
+              ? ['—', g === 'none' ? '길이 없어요' : '카카오맵에서']
+              : [
+                  long(g.sec),
+                  w === 'car'
+                    ? `약 ${g.fare.toLocaleString('ko')}원`
+                    : w === 'bike'
+                      ? (g.m / 1000).toFixed(1) + 'km'
+                      : g.transfers
+                        ? `환승 ${g.transfers}번`
+                        : '환승 없이',
+                ];
+      return `<button class="way" data-a="way" data-x="${w}" aria-pressed="${trip.pick === w}"><span>${n}</span><b>${a}</b><span class="soft">${b}</span></button>`;
+    };
+    const way = WAYS.find((w) => w[0] === trip.pick),
+      g = way && trip.got[way[0]];
+    return `<p class="soft">${ALLST[S.from].n}에서</p><div class="ways">${WAYS.map(cell).join('')}</div>${trip.err ? `<p class="soft">${trip.err}</p>` : ''}${
+      way
+        ? `${
+            g?.steps && way[0] === 'transit'
+              ? `<ol class="steps">${g.steps
+                  .map(
+                    (t) =>
+                      `<li class="${t.kind}"><b>${STEP[t.kind]}${t.name ? ' ' + esc(t.name) : ''}</b> ${long(t.sec)}${t.from ? `<br><span class="soft">${esc(t.from)} → ${esc(t.to)}</span>` : ''}</li>`,
+                  )
+                  .join('')}</ol>`
+              : ''
+          }${way[0] === 'car' && g?.sec ? '<p class="soft">지금 도로 상황 기준이에요. 택시를 잡는 시간은 빠져 있어요.</p>' : ''}<p><a href="https://map.kakao.com/link/by/${way[2]}/${spot(ALLST[S.from])}/${spot(d)}" target="_blank" rel="noopener">카카오맵에서 자세히 보기</a></p>`
+        : ''
+    }`;
+  };
+  const INK = { walk: '#5f6875', subway: '#2446c8', bus: '#0b7a43', car: '#2d333b', bike: '#2d333b' };
+  /* 고른 이동 수단의 경로를 지도에 그린다 */
+  const drawTrip = () => {
+    const g = trip?.pick && trip.got[trip.pick],
+      show = g?.steps && (view === 'paint' ? card === trip.to : view === 'result');
+    const path = (t) =>
+      'M' +
+      t.line
+        .map((q) =>
+          toXY(q[1], q[0])
+            .map((v) => v.toFixed(1))
+            .join(' '),
+        )
+        .join('L');
+    const l = show ? g.steps.filter((t) => t.line.length > 1) : [],
+      dot = (s) =>
+        `<path d="M${s.p[0]} ${s.p[1]}h0" class="tip0"/><path d="M${s.p[0]} ${s.p[1]}h0" class="tip1"/>`;
+    $('#way').innerHTML = l.length
+      ? l.map((t) => `<path class="case" d="${path(t)}"/>`).join('') +
+        l.map((t) => `<path class="${t.kind}" stroke="${INK[t.kind]}" d="${path(t)}"/>`).join('') +
+        dot(ALLST[trip.from]) +
+        dot(ALLST[trip.to])
+      : '';
+    $('#land').classList.toggle('faint', !!l.length);
+  };
+  const showTrip = () => {
+    const g = trip?.got[trip.pick];
+    if (!g?.steps) return;
+    const p = g.steps.flatMap((t) => t.line.map((q) => toXY(q[1], q[0])));
+    if (p.length < 2) return;
+    glide(
+      aim(
+        [0, 1, 2, 3].map((i) => (i < 2 ? Math.min : Math.max)(...p.map((q) => q[i % 2]))),
+        70,
+        34,
+      ),
+    );
+    scrollTo(0, 0);
+  };
+  const shareBox = () =>
+    SERVER ? '<button class="b share" data-a="share">친구에게 링크 보내기</button>' : '';
   const rText = () => `${(S.r / 100).toFixed(1)}km · 고를 곳 ${inRange().length}곳`;
   function draw() {
     document
@@ -913,7 +1199,7 @@ function start(K, G) {
       );
     let h = '';
     if (view === 'make') {
-      h = `<h2>어떤 약속인가요?</h2><label>약속 이름<input type="text" id="nm" maxlength="40" value="${esc(S.name)}"></label>
+      h = `<h2>어떤 약속인가요?</h2><label>약속 이름<input type="text" id="nm" maxlength="40" placeholder="예: 연말 동아리 모임" value="${esc(S.name)}"></label>
     <section><h3>만날 곳이 대략 정해졌나요?</h3><div class="two"><button class="pick" data-a="mode" data-x="open" aria-pressed="${S.mode === 'open'}"><b>아직이요</b><span class="soft">서울 전체에서</span></button><button class="pick" data-a="mode" data-x="range" aria-pressed="${S.mode === 'range'}"><b>대략 정했어요</b><span class="soft">근처에서</span></button></div></section>
     ${S.mode === 'range' ? `<section><h3 id="ctr">${ctr()}</h3><p class="soft" id="rt">${rText()}</p><label><input type="text" id="sq" aria-label="역이나 장소 찾기" placeholder="역이나 장소 찾기" autocomplete="off" value="${esc(q)}"></label><ul class="found" id="sf">${q.trim() ? hitList(hits, 'st') : ''}</ul><label class="sr">범위 크기<input type="range" id="rg" min="50" max="500" step="10" value="${Math.round(S.r)}"></label></section>` : ''}
     <div class="cta" id="foot">${foot()}</div>`;
@@ -923,7 +1209,7 @@ function start(K, G) {
         my = new Set(S.my),
         mine = ST.filter((d) => my.has(d.i) && on.has(d.i)),
         T = listed();
-      h = `<div><h2>${esc(S.name || '이름 없는 약속')}</h2><p class="soft">${S.mode === 'range' ? (S.cn ? esc(S.cn) + ' 근처' : '지정한 범위') + ' · ' : ''}4명 응답 (예시 데이터)</p></div>
+      h = `<div><h2>${esc(S.name || '이름 없는 약속')}</h2><p class="soft">${S.mode === 'range' ? (S.cn ? esc(S.cn) + ' 근처' : '지정한 범위') + ' · ' : ''}${SERVER ? `${people().length}명 응답` : '4명 응답 (예시 데이터)'}</p></div>
     ${S.mode === 'open' ? fromBox() : ''}
     <label><input type="text" id="me" maxlength="12" aria-label="이름" placeholder="내 이름" value="${esc(S.me)}"></label>
     ${
@@ -938,10 +1224,17 @@ function start(K, G) {
           }</p><div class="row"><button class="b" data-a="undo" ${undo.length ? '' : 'disabled'}>되돌리기</button><button class="b" data-a="clear" ${S.my.length ? '' : 'disabled'}>지우기</button></div></section>`
         : ''
     }
+    ${role === 'host' ? shareBox() : ''}
     <details ${draw.list ? 'open' : ''} id="dl"><summary>목록에서 고르기</summary><div class="row">${T.map((t) => `<button class="b" data-a="tog" data-x="${t.i}" aria-pressed="${my.has(t.i)}">${t.n}</button>`).join('')}</div>${T.length === 40 ? '<p class="soft">지도를 확대하면 그 근처가 더 나와요.</p>' : ''}</details>
     ${pinsNow().length ? `<section><h3>핀 꽂은 가게와 장소</h3>${pinList()}</section>` : ''}
-    ${role === 'host' ? '<button class="lk" data-a="guest">친구가 보는 화면 열기</button>' : ''}
-    <div class="cta"><button class="go" data-a="done">${role === 'host' ? '결과 보기' : '응답 보내기'}</button></div>`;
+    ${SERVER ? (role === 'guest' && answered() ? '<button class="lk" data-a="peek">결과 보기</button>' : '') : role === 'host' ? '<button class="lk" data-a="guest">친구가 보는 화면 열기</button>' : ''}
+    <div class="cta"><button class="go" data-a="done">${SERVER ? (answered() ? '고친 응답 보내기' : '응답 보내기') : role === 'host' ? '결과 보기' : '응답 보내기'}</button></div>`;
+      /* 지도에서 한 곳을 누르면 그곳까지 걸리는 시간을 보고 갈지 정한다 */
+      if (card != null) {
+        const d = ALLST[card],
+          can = my.has(card);
+        h = `<section class="box" id="card"><div class="head"><h3>${d.n}</h3><button class="lk" data-a="closecard">닫기</button></div><div class="two"><button class="b" data-a="can" data-x="1" aria-pressed="${can}">갈 수 있어요</button><button class="b" data-a="can" data-x="" aria-pressed="${!can && S.ed[card] === false}">어려워요</button></div><div id="trip">${tripBox(d)}</div>${S.from == null ? `<label>어디서 출발해요?<input type="text" id="fq" autocomplete="off" placeholder="가까운 역 이름" value="${esc(fromQ)}"></label><ul class="found" id="ff">${fromList()}</ul><p class="soft">출발지를 넣으면 가는 시간이 나와요.</p>` : ''}</section>`;
+      }
       /* 핀을 꽂는 동안에는 핀 칸만 보여준다 */
       if (pinning)
         h =
@@ -960,7 +1253,7 @@ function start(K, G) {
       const far = (t) => (t.known ? `가장 먼 사람이 약 ${about(t.far)}분` : '');
       h = S.final
         ? `<div class="box"><p>${esc(S.name || '약속')} 장소</p><h2>${esc(ro(S.final))} 정했어요</h2>${host ? '<div class="two"><button class="b" data-a="copy">문구 복사</button><button class="b" data-a="reopen">다시 고르기</button></div>' : ''}</div>`
-        : `<div><h2>${m < 2 ? '아직 겹친 곳이 없어요' : `${josa(R[0].d.n, '이', '가')} 가장 좋아요`}</h2><p class="soft">${m < 2 ? '' : `${P.length}명 ${all ? '모두' : `중 ${m}명이`} 갈 수 있는 곳이 ${same}곳이에요${R[0].known > 1 && same > 1 ? '. 가장 먼 사람이 덜 걸리는 순서예요' : ''}`}${S.my.length ? '' : `${m < 2 ? '' : '. '}내 응답은 아직 없어요`}</p></div>`;
+        : `<div><h2>${m < 2 ? '아직 겹친 곳이 없어요' : `${josa(R[0].d.n, '이', '가')} 가장 좋아요`}</h2><p class="soft">${m < 2 ? (SERVER ? `지금까지 ${P.length}명이 응답했어요` : '') : `${P.length}명 ${all ? '모두' : `중 ${m}명이`} 갈 수 있는 곳이 ${same}곳이에요${R[0].known > 1 && same > 1 ? '. 가장 먼 사람이 덜 걸리는 순서예요' : ''}`}${(SERVER ? answered() : S.my.length) ? '' : `${m < 2 && !SERVER ? '' : '. '}내 응답은 아직 없어요`}</p></div>${m < 2 ? shareBox() : ''}`;
       h += `<section class="rank"><ol>${top
         .map(
           (t) =>
@@ -968,7 +1261,7 @@ function start(K, G) {
         )
         .join('')}</ol></section>
     <section class="box"><h3>${name}</h3><p>갈 수 있어요: ${cur.who.map(esc).join(', ') || '없음'}${no.length ? `<br><span class="soft">어려워요: ${no.map(esc).join(', ')}</span>` : ''}${cur.known ? `<br><span class="soft">${far(cur)} 걸려요${cur.known < cur.m ? ` (출발지를 적은 ${cur.known}명 기준)` : ''}</span>` : ''}</p>
-    ${mineTo(cur.d)}
+    <div id="trip">${tripBox(cur.d)}</div>
     ${host ? `<button class="go" data-a="fix" data-x="${esc(name)}">${ro(name)} 정하기</button>` : ''}</section>
     ${shopBox(cur.d)}
     ${pinsNow().length ? `<section><h3>핀 꽂은 가게와 장소</h3>${pinList()}</section>` : ''}
@@ -979,24 +1272,44 @@ function start(K, G) {
     else if (view === 'result')
       h +=
         '<p class="soft end">이동 시간은 지하철 시간표 기준이에요. 역에서 떨어진 동네는 버스나 걷는 시간을 어림해 더했어요.<br>시간표: 서울 열린데이터광장, vuski/seoulsubway · 역 자료: © OpenStreetMap 기여자 · 서울과 동네 경계: 통계청 · 동네 중심: 소상공인시장진흥공단</p>';
-    $('nav').hidden = role === 'guest';
-    $('#hostbtn').hidden = role !== 'guest';
+    $('nav').hidden = role === 'guest' || (SERVER && !room);
+    $('#hostbtn').hidden = SERVER || role !== 'guest';
     panel.innerHTML = h;
     overlay();
     colour();
+    drawTrip();
     save();
   }
   const pts = new Map();
-  const hashOf = (v) => (role === 'guest' ? (v === 'result' ? 'join-result' : 'join') : v);
+  const hashOf = (v) =>
+    SERVER
+      ? v + (room ? '/' + room.id : '')
+      : role === 'guest'
+        ? v === 'result'
+          ? 'join-result'
+          : 'join'
+        : v;
   const same = () =>
     base && S.mode === base.mode && (S.mode === 'open' || (S.r === base.r && dist(S.c, base.c) < 1));
   const used0 = () => S.my.length || S.other?.my.length || S.final || S.pins.some((p) => p.mine);
+  const recent = () => {
+    const l = Object.entries(shelf()).sort((a, b) => b[1].at - a[1].at)[0];
+    return l
+      ? `<button class="b" data-a="open" data-x="${l[0]}">최근 약속 열기: ${esc(l[1].name || '이름 없는 약속')}</button>`
+      : '';
+  };
   const foot = () =>
-    !used0()
-      ? '<button class="go" data-a="start">조율 시작하기</button>'
-      : same()
-        ? '<button class="go" data-a="keep">이어서 하기</button><button class="b" data-a="start">응답 지우고 새로 시작하기</button>'
-        : '<p class="soft">새로 시작하면 지금까지의 응답이 지워져요.</p><button class="go" data-a="start">새로 시작하기</button>';
+    SERVER
+      ? !room
+        ? `<button class="go" data-a="start">조율 시작하기</button>${recent()}`
+        : same()
+          ? '<button class="go" data-a="keep">이어서 하기</button><button class="b" data-a="start">새 약속 만들기</button>'
+          : '<p class="soft">범위를 바꾸면 새 약속이 만들어져요. 지금 약속은 그대로 남아요.</p><button class="go" data-a="start">새 약속 만들기</button>'
+      : !used0()
+        ? '<button class="go" data-a="start">조율 시작하기</button>'
+        : same()
+          ? '<button class="go" data-a="keep">이어서 하기</button><button class="b" data-a="start">응답 지우고 새로 시작하기</button>'
+          : '<p class="soft">새로 시작하면 지금까지의 응답이 지워져요.</p><button class="go" data-a="start">새로 시작하기</button>';
   /* 내가 좋아요 = 하트, 정해진 곳 = 체크, 나머지 = 동그라미 */
   const pinOf = (p) =>
     S.final === p.n
@@ -1017,6 +1330,10 @@ function start(K, G) {
   };
   const go = (v, t) => {
     if (role === 'guest' && v === 'make') v = 'paint';
+    if (SERVER && !room) v = 'make';
+    /* 약속 이름만 바꿨으면 바로 반영한다 */
+    if (SERVER && view === 'make' && v !== 'make' && role === 'host' && S.name !== room.state.plan.name)
+      send('PUT', '', { name: S.name }).then((ok) => ok && draw());
     if (v === 'make') {
       base ??= { mode: S.mode, c: S.c, cn: S.cn, r: S.r };
     } else if (base) {
@@ -1025,6 +1342,7 @@ function start(K, G) {
     }
     view = v;
     sel = null;
+    card = trip = null;
     noPin();
     if (tool === 'pin') tool = 'paint';
     fit();
@@ -1073,11 +1391,82 @@ function start(K, G) {
       sel = null;
       draw();
     },
-    start() {
+    async start() {
+      if (SERVER) {
+        if (busy) return;
+        busy = true;
+        const { name, mode, c, cn, r } = S;
+        try {
+          const n = await call('POST', '/rooms', { name, mode, c, cn, r });
+          room = { ...n };
+          role = 'host';
+          reset();
+          apply(await call('GET', '/rooms/' + n.id));
+        } catch (e) {
+          if (room && !room.state) room = null;
+          return say(why(e));
+        } finally {
+          busy = false;
+        }
+      } else reset();
       base = null;
-      reset();
       tool = 'paint';
       go('paint');
+    },
+    fresh() {
+      location.hash = 'make';
+      location.reload();
+    },
+    retry() {
+      location.reload();
+    },
+    open(x) {
+      location.hash = 'paint/' + x;
+    },
+    peek() {
+      go('result');
+    },
+    async share() {
+      const url = location.href.split('#')[0] + '#paint/' + room.id,
+        title = `${S.name || '약속'} 장소 같이 정해요`;
+      if (navigator.share && matchMedia('(pointer:coarse)').matches)
+        try {
+          return await navigator.share({ title, text: title, url });
+        } catch (e) {
+          if (e.name === 'AbortError') return;
+        }
+      try {
+        await navigator.clipboard.writeText(`${title}\n${url}`);
+        say('링크를 복사했어요. 단톡방에 붙여넣으세요');
+      } catch {
+        prompt('이 링크를 복사해서 보내세요', url);
+      }
+    },
+    closecard() {
+      card = trip = null;
+      draw();
+    },
+    can(x) {
+      push();
+      const s = new Set(S.my),
+        n = ALLST[card].n;
+      if (x) s.add(card);
+      else s.delete(card);
+      S.ed[card] = !!x;
+      setMy(s);
+      A.closecard();
+      overlay(x ? `${n}, 갈 수 있어요` : `${n}, 뺐어요`);
+    },
+    mytrip() {
+      const i = sel ?? ranked().R[0].d.i;
+      sel = i;
+      ask(i);
+      draw();
+    },
+    way(x) {
+      trip.pick = trip.pick === x ? null : x;
+      draw();
+      showTrip();
     },
     keep() {
       go('paint');
@@ -1097,12 +1486,15 @@ function start(K, G) {
     },
     tool(x) {
       tool = x;
+      card = trip = null;
       noPin();
       draw();
     },
     from(x) {
       refill(+x, S.min);
       fromQ = '';
+      trip = null;
+      if (card != null) ask(card);
       draw();
     },
     min(x) {
@@ -1111,6 +1503,7 @@ function start(K, G) {
     },
     nofrom() {
       refill(null, S.min);
+      trip = null;
       draw();
       $('#fq').focus();
     },
@@ -1133,11 +1526,23 @@ function start(K, G) {
       setMy(s);
       draw();
     },
-    done() {
-      if (!S.my.length) return say('갈 수 있는 곳을 하나 이상 칠해 주세요');
+    async done() {
+      const on = new Set(tiles().map((d) => d.i)),
+        spots = S.my.filter((i) => on.has(i));
+      if (!spots.length) return say('갈 수 있는 곳을 하나 이상 칠해 주세요');
       if (!S.me.trim()) {
         say('이름을 적어 주세요');
         return $('#me').focus();
+      }
+      if (SERVER) {
+        const t = S.from == null ? null : times(S.from);
+        const ok = await send('PUT', '/me', {
+          name: S.me.trim(),
+          spots,
+          mins: t ? spots.map((i) => Math.min(600, about(t[i]))) : [],
+        });
+        if (!ok) return;
+        keepMe();
       }
       go('result');
     },
@@ -1156,22 +1561,10 @@ function start(K, G) {
       shop.more = null;
       f();
     },
-    pinshop(x) {
+    async pinshop(x) {
       const s = shop.l[x];
-      S.pins.push({
-        id: Date.now(),
-        kid: s.id,
-        n: s.n,
-        u: s.u,
-        by: S.me.trim() || '나',
-        mine: role,
-        [role]: 1,
-        l: 0,
-        x: s.p[0],
-        y: s.p[1],
-      });
+      if (await addPin({ n: s.n, u: s.u, kid: s.id, x: s.p[0], y: s.p[1] })) say('핀을 꽂았어요');
       draw();
-      say('핀을 꽂았어요');
     },
     seepin(x) {
       const p = S.pins.find((p) => p.id == x);
@@ -1184,26 +1577,31 @@ function start(K, G) {
       tool = 'paint';
       draw();
     },
-    unpin(x) {
-      S.pins = S.pins.filter((p) => p.id != x);
+    async unpin(x) {
+      if (SERVER) await send('DELETE', '/pins/' + x);
+      else S.pins = S.pins.filter((p) => p.id != x);
       draw();
     },
-    like(x) {
+    async like(x) {
       const p = S.pins.find((p) => p.id == x);
-      p[role] = p[role] ? 0 : 1;
+      if (SERVER) await send('PUT', '/pins/' + x, { like: !p[role] });
+      else p[role] = p[role] ? 0 : 1;
       draw();
     },
     sel(x) {
       sel = +x;
+      trip = null;
       draw();
     },
-    fix(x) {
-      S.final = x;
+    async fix(x) {
+      if (SERVER) await send('PUT', '', { final: x });
+      else S.final = x;
       draw();
       panel.scrollTop = 0;
     },
-    reopen() {
-      S.final = null;
+    async reopen() {
+      if (SERVER) await send('PUT', '', { final: null });
+      else S.final = null;
       draw();
     },
     async copy() {
@@ -1214,6 +1612,14 @@ function start(K, G) {
         say('복사하지 못했어요');
       }
     },
+  };
+  const addPin = async (p) => {
+    if (SERVER) {
+      if (p.kid) spots$[p.kid] = [p.x, p.y];
+      return send('POST', '/pins', p.kid ? { n: p.n, u: p.u, kid: p.kid } : p);
+    }
+    S.pins.push({ id: Date.now(), ...p, by: S.me.trim() || '나', mine: role, [role]: 1, l: 0 });
+    return true;
   };
   const push = () => {
     undo.push({ my: S.my.slice(), ed: { ...S.ed }, from: S.from, min: S.min });
@@ -1228,7 +1634,8 @@ function start(K, G) {
     S.other = null;
     S.final = null;
     undo = [];
-    S.pins = samplePins(S.c);
+    S.pins = SERVER ? [] : samplePins(S.c);
+    card = trip = null;
   }
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-a]');
@@ -1279,23 +1686,13 @@ function start(K, G) {
       if (s) A.from(s.i);
     }
   });
-  panel.addEventListener('submit', (e) => {
+  panel.addEventListener('submit', async (e) => {
     e.preventDefault();
     const n = $('#pnm').value.trim();
     if (!n || !draft) return;
-    S.pins.push({
-      id: Date.now(),
-      n,
-      u: $('#pu').value.trim(),
-      by: S.me.trim() || '나',
-      mine: role,
-      [role]: 1,
-      l: 0,
-      ...(draft.kid ? { kid: draft.kid } : {}),
-      x: draft.x,
-      y: draft.y,
-    });
-    toPin(draft);
+    const p = { ...draft, n, u: $('#pu').value.trim() };
+    if (!(await addPin(p))) return;
+    toPin(p);
     noPin();
     tool = 'paint';
     draw();
@@ -1371,10 +1768,10 @@ function start(K, G) {
         act.o = [S.c[0] - p[0], S.c[1] - p[1]];
       }
     } else if (t.length) {
+      /* 문지르기 시작해야 칠한다. 그냥 누르면 end에서 이동 시간 카드를 연다 */
       act.t = 'brush';
-      push();
-      brush = { on: !S.my.includes(t[0].i), p, s: new Set(S.my) };
-      dab(t);
+      act.hit = t;
+      act.from = p;
     }
     if (act.t !== 'brush') $('#map').classList.add('drag');
   });
@@ -1404,7 +1801,13 @@ function start(K, G) {
       return;
     }
     if (!act) return;
-    if (!act.moved && act.t !== 'brush' && dist(l, act.s) < 5) return;
+    if (!act.moved && dist(l, act.s) < 6) return;
+    if (act.t === 'brush' && !act.moved) {
+      if (card != null) A.closecard();
+      push();
+      brush = { on: !S.my.includes(act.hit[0].i), p: act.from, s: new Set(S.my) };
+      dab(act.hit);
+    }
     act.moved = 1;
     if (act.t === 'pan') pan(l[0] - act.p[0], l[1] - act.p[1]);
     else if (act.t === 'move') {
@@ -1477,8 +1880,15 @@ function start(K, G) {
       const t = at(p)[0];
       if (t) {
         sel = t.i;
+        trip = null;
         draw();
       }
+    } else if (a.t === 'brush') {
+      card = a.hit[0].i;
+      trip = null;
+      ask(card);
+      draw();
+      if (S.from == null) overlay('문지르면 여러 곳을 칠할 수 있어요');
     } else if (view === 'paint' && tool === 'paint' && !at(p, 1).length)
       say(!inSeoul(p) ? '지금은 서울 안에서만 고를 수 있어요' : '정한 범위 밖이에요');
     else if (view === 'paint' && tool === 'pin') {
@@ -1518,19 +1928,59 @@ function start(K, G) {
           : 'paint',
     };
   };
+  /* 서버 약속의 주소: #paint/약속ID */
+  const where = () => {
+    const [v, id] = location.hash.slice(1).split('/');
+    return {
+      v: ['make', 'paint', 'result'].includes(v) ? v : 'paint',
+      id: /^[A-Za-z0-9]{12}$/.test(id || '') ? id : null,
+    };
+  };
+  const enter = async () => {
+    const { v, id } = where();
+    if (!id) return go('make');
+    const rec = shelf()[id];
+    room = { id, member: rec?.member, token: rec?.token };
+    role = rec?.member === 1 ? 'host' : 'guest';
+    if (rec) for (const x of ['me', 'my', 'ed', 'from', 'min']) S[x] = rec[x] ?? S[x];
+    try {
+      const st = await call('GET', '/rooms/' + id);
+      apply(st);
+      recount();
+      go(v);
+    } catch (e) {
+      room = null;
+      $('nav').hidden = true;
+      panel.innerHTML = `<h2>약속을 열지 못했어요</h2><p>${why(e)}</p><button class="go" data-a="${e.message === 'no_room' ? 'fresh' : 'retry'}">${e.message === 'no_room' ? '새 약속 만들기' : '다시 해보기'}</button>`;
+    }
+  };
   addEventListener('hashchange', () => {
+    if (SERVER) {
+      const x = where();
+      if (x.id !== (room?.id ?? null) && x.id) return location.reload();
+      if (x.v !== view && room) go(x.v);
+      return;
+    }
     const x = route();
     if (x.v !== view || x.r !== role) {
       be(x.r);
       go(x.v);
     }
   });
-  be(role);
-  view = route().v;
+  if (!SERVER) be(role);
+  view = SERVER ? 'make' : route().v;
   if (view === 'make') base = { mode: S.mode, c: S.c, cn: S.cn, r: S.r };
   fit();
-  draw();
-  locatePins();
+  if (SERVER) {
+    panel.innerHTML = '<p class="soft">불러오는 중이에요…</p>';
+    colour();
+    enter();
+    setInterval(poll, 10000);
+    document.addEventListener('visibilitychange', poll);
+  } else {
+    draw();
+    locatePins();
+  }
   const obs = new ResizeObserver(() => {
     const h = !cam || cam.home,
       c = { ...cam };

@@ -45,3 +45,17 @@ JavaScript 키는 웹 페이지에 그대로 드러나는 키라서, 등록한 �
 ## 고친 뒤에
 
 `app.js`, `style.css`, `config.js`를 바꾸면 `index.html`에 있는 `?v=` 숫자를 하나 올립니다. 그래야 브라우저가 예전 파일 대신 새 파일을 받습니다.
+
+## 서버 (친구 응답 합치기, 이동 시간)
+
+`server/`는 Cloudflare Workers와 D1(무료)로 도는 작은 서버입니다. `api.js`의 주소가 비어 있으면 앱은 예시 친구들이 나오는 미리보기로 동작합니다.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/jinyoun1/eodijjeum/tree/main/server)
+
+1. 위 버튼을 누르고 Cloudflare와 GitHub에 로그인합니다. 이름과 DB는 그대로 둡니다.
+2. `KAKAO_REST_KEY`에 카카오디벨로퍼스의 **REST API 키**를 넣습니다. 나중에 넣으려면 그대로 두세요.
+3. 배포가 끝나면 나오는 `https://....workers.dev` 주소를 `api.js`에 적습니다.
+
+REST API 키는 Cloudflare에만 넣습니다. 이 저장소, `config.js`, 채팅에는 절대 적지 마세요.
+
+내 컴퓨터에서 돌려보기: `server` 폴더에서 `npm install` 뒤 `npm run dev`.

@@ -632,3 +632,88 @@ summary {
   box-shadow: 0 0 0 1px var(--line);
   vertical-align: -1px;
 }
+/* 이동 시간 카드 */
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.head h3 {
+  font-size: 22px;
+}
+#trip {
+  display: grid;
+  gap: 10px;
+}
+#trip:empty {
+  display: none;
+}
+.ways {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.way {
+  display: grid;
+  gap: 1px;
+  justify-items: center;
+  align-content: start;
+  padding: 9px 4px;
+  border: 1.5px solid var(--line);
+  border-radius: 18px;
+  background: var(--bg);
+  font-size: 13px;
+  text-align: center;
+}
+.way b {
+  font-size: 17px;
+  line-height: 1.3;
+}
+.way .soft {
+  font-size: 12.5px;
+}
+.way[aria-pressed='true'] {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.steps li {
+  border-left: 5px solid #8b94a3;
+  padding-left: 12px;
+  font-size: 15px;
+}
+.steps .subway {
+  border-color: light-dark(#2446c8, #7c98ff);
+}
+.steps .bus {
+  border-color: light-dark(#0b7a43, #4fc78a);
+}
+.share {
+  width: max-content;
+  max-width: 100%;
+}
+#way path {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#way .case {
+  stroke: #fff;
+  stroke-width: 9;
+}
+#way .walk {
+  stroke-width: 4;
+  stroke-dasharray: 1 8;
+}
+#way .tip0 {
+  stroke: #2d333b;
+  stroke-width: 17;
+}
+#way .tip1 {
+  stroke: #fff;
+  stroke-width: 8;
+}
+#land.faint {
+  opacity: 0.3;
+}
