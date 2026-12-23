@@ -223,10 +223,7 @@ main {
   clip-path: inset(50%);
 }
 #map.pin #svg {
-  cursor:
-    url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2234%22%20height%3D%2242%22%20viewBox%3D%22-16%20-36%2032%2038%22%3E%3Cpath%20d%3D%22M0%200C-1.2%200-2.1-.6-2.9-1.5L-10.4-11.6A13.4%2013.4%200%201%201%2010.4-11.6L2.9-1.5C2.1-.6%201.2%200%200%200Z%22%20fill%3D%22%231557ff%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221.6%22%20paint-order%3D%22stroke%22%2F%3E%3Ccircle%20cy%3D%22-20%22%20r%3D%225.2%22%20fill%3D%22%23fff%22%2F%3E%3C%2Fsvg%3E')
-      17 40,
-    crosshair;
+  cursor: var(--cursor);
 }
 #map .seg .pi {
   position: static;
@@ -238,7 +235,6 @@ main {
   cursor: inherit;
 }
 #map text.pnn {
-  fill: light-dark(#0b3fd0, #b9ceff);
   paint-order: stroke;
   stroke: var(--land);
   stroke-linejoin: round;
@@ -624,4 +620,15 @@ summary {
   stroke-opacity: 0.6;
   stroke-width: 3.5;
   stroke-linecap: round;
+}
+/* 핀 목록에서 추천한 사람의 핀 색 */
+.who {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 6px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--line);
+  vertical-align: -1px;
 }

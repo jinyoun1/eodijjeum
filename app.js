@@ -180,6 +180,13 @@ function start(K, G) {
     return new Set(D.filter((s) => t[s.i] <= min).map((s) => s.i));
   };
   const MINS = [20, 30, 40, 50, 60];
+  /* 핀 색: 사람마다 하나. 칠하는 색(주황)과 헷갈리지 않는 색만 쓴다. 순서는 주최자, 친구, 예시 친구들 */
+  const HUES = ['#1557ff', '#d81b72', '#0b7a43', '#7b2fd0', '#8a5a00', '#00818f'];
+  const hue = (p) =>
+    HUES[(p.mine ? ['host', 'guest'].indexOf(p.mine) : 2 + F.findIndex((f) => f.n === p.by)) % HUES.length];
+  const DROP = (c) =>
+      `<path d="M0 0C-1.2 0-2.1-.6-2.9-1.5L-10.4-11.6A13.4 13.4 0 1 1 10.4-11.6L2.9-1.5C2.1-.6 1.2 0 0 0Z" fill="${c}" stroke="#fff" stroke-width="1.6" paint-order="stroke"/>`,
+    PIN = (c) => DROP(c) + `<circle cy="-20" r="5.2" fill="#fff"/>`;
   /* 가상의 친구들 */
   const at$ = (n) => ALLST.find((s) => s.s === n).i;
   const F = [
@@ -673,13 +680,13 @@ function start(K, G) {
     $('#lb').innerHTML = '<g pointer-events="none">' + h + '</g>';
     const ps =
       view !== 'make'
-        ? [...pinsNow().filter((p) => p.x != null), ...(draft ? [{ ...draft, id: 0 }] : [])]
+        ? [...pinsNow().filter((p) => p.x != null), ...(draft ? [{ ...draft, id: 0, mine: role }] : [])]
         : [];
     $('#pn').innerHTML = ps
       .map((p) =>
         big || p.id === 0 || S.final === p.n
           ? `<g transform="translate(${p.x} ${p.y}) scale(${k * 1.1})" pointer-events="none"><ellipse rx="5" ry="1.8" fill="#2d333b" opacity=".25"/>${pinOf(p)}</g>`
-          : `<circle cx="${p.x}" cy="${p.y}" r="${5 * k}" fill="#1557ff" stroke="#fff" stroke-width="${1.8 * k}" pointer-events="none"/>`,
+          : `<circle cx="${p.x}" cy="${p.y}" r="${5 * k}" fill="${hue(p)}" stroke="#fff" stroke-width="${1.8 * k}" pointer-events="none"/>`,
       )
       .join('');
   }
@@ -697,9 +704,14 @@ function start(K, G) {
     const bt = (x, n) => `<button data-a="tool" data-x="${x}" aria-pressed="${tool === x}">${n}</button>`;
     over.innerHTML =
       (view === 'paint'
-        ? `<div class="seg">${bt('paint', '칠하기')}${bt('hand', '옮기기')}${bt('pin', '<svg class="pi" viewBox="-15 -35 30 36" aria-hidden="true">' + PIN + '</svg>핀 꽂기')}</div>`
+        ? `<div class="seg">${bt('paint', '칠하기')}${bt('hand', '옮기기')}${bt('pin', '<svg class="pi" viewBox="-15 -35 30 36" aria-hidden="true">' + PIN(hue({ mine: role })) + '</svg>핀 꽂기')}</div>`
         : '') + (msg || t ? `<span class="tip">${esc(msg || t)}</span>` : '');
     $('#map').classList.toggle('pan', view !== 'paint' || tool === 'hand');
+    /* 마우스 모양도 내 핀 색으로 */
+    $('#map').style.setProperty(
+      '--cursor',
+      `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="34" height="42" viewBox="-16 -36 32 38">${PIN(hue({ mine: role }))}</svg>`)}") 17 40, crosshair`,
+    );
     $('#map').classList.toggle('pin', view === 'paint' && tool === 'pin');
   }
   const pinList = () =>
@@ -707,7 +719,7 @@ function start(K, G) {
       ? `<ul>${pinsNow()
           .map(
             (p) =>
-              `<li class="pin"><span><button class="lk pl" data-a="seepin" data-x="${p.id}">${esc(p.n)}</button><br><span class="soft">${p.mine === role ? '내가' : esc(josa(p.by === '나' ? (role === 'host' ? '친구' : '주최자') : p.by, '이', '가'))} 추천${p.id < 3 ? ' (예시)' : ''}${/^https?:\/\//.test(p.u) ? ` · <a href="${esc(p.u)}" target="_blank" rel="noopener">링크 보기</a>` : ''}</span></span><span class="row">${p.mine === role && view !== 'result' ? `<button class="b" data-a="unpin" data-x="${p.id}">빼기</button>` : ''}${view === 'result' ? `<span class="soft">좋아요 ${likes(p)}</span>${role === 'host' ? `<button class="b" data-a="fix" data-x="${esc(p.n)}">정하기</button>` : ''}` : `<button class="b" data-a="like" data-x="${p.id}" aria-pressed="${!!p[role]}">좋아요 ${likes(p)}</button>`}</span></li>`,
+              `<li class="pin"><span><button class="lk pl" data-a="seepin" data-x="${p.id}">${esc(p.n)}</button><br><span class="soft"><i class="who" style="background:${hue(p)}"></i>${p.mine === role ? '내가' : esc(josa(p.by === '나' ? (role === 'host' ? '친구' : '주최자') : p.by, '이', '가'))} 추천${p.id < 3 ? ' (예시)' : ''}${/^https?:\/\//.test(p.u) ? ` · <a href="${esc(p.u)}" target="_blank" rel="noopener">링크 보기</a>` : ''}</span></span><span class="row">${p.mine === role && view !== 'result' ? `<button class="b" data-a="unpin" data-x="${p.id}">빼기</button>` : ''}${view === 'result' ? `<span class="soft">좋아요 ${likes(p)}</span>${role === 'host' ? `<button class="b" data-a="fix" data-x="${esc(p.n)}">정하기</button>` : ''}` : `<button class="b" data-a="like" data-x="${p.id}" aria-pressed="${!!p[role]}">좋아요 ${likes(p)}</button>`}</span></li>`,
           )
           .join('')}</ul>`
       : '<p class="soft">아직 꽂힌 핀이 없어요.</p>';
@@ -985,17 +997,15 @@ function start(K, G) {
       : same()
         ? '<button class="go" data-a="keep">이어서 하기</button><button class="b" data-a="start">응답 지우고 새로 시작하기</button>'
         : '<p class="soft">새로 시작하면 지금까지의 응답이 지워져요.</p><button class="go" data-a="start">새로 시작하기</button>';
-  const DROP = `<path d="M0 0C-1.2 0-2.1-.6-2.9-1.5L-10.4-11.6A13.4 13.4 0 1 1 10.4-11.6L2.9-1.5C2.1-.6 1.2 0 0 0Z" fill="#1557ff" stroke="#fff" stroke-width="1.6" paint-order="stroke"/>`,
-    PIN = DROP + `<circle cy="-20" r="5.2" fill="#fff"/>`;
   /* 내가 좋아요 = 하트, 정해진 곳 = 체크, 나머지 = 동그라미 */
   const pinOf = (p) =>
     S.final === p.n
-      ? DROP +
+      ? DROP(hue(p)) +
         '<path d="M-5.4-19.8-1.6-16 5.6-23.6" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>'
       : p[role]
-        ? DROP +
+        ? DROP(hue(p)) +
           '<path d="M0-13.2C-4.2-16.4-6.8-18.8-6.8-21.9A3.6 3.6 0 0 1 0-23.6 3.6 3.6 0 0 1 6.8-21.9C6.8-18.8 4.2-16.4 0-13.2Z" fill="#fff"/>'
-        : PIN;
+        : PIN(hue(p));
   const homeK = () => aim(box(inRange())).k,
     close = () => (S.mode === 'range' ? k < homeK() * 0.85 : k < NEAR);
   const toPin = (p) => {
