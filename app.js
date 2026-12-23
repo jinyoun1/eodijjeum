@@ -33,7 +33,7 @@ async function boot() {
     });
   let G;
   try {
-    G = await get('data/spots.json?v=2');
+    G = await get('data/spots.json?v=3');
   } catch {
     return showSetup(
       '지도 데이터를 읽지 못했어요',
@@ -72,9 +72,10 @@ function start(K, G) {
       }
       return p;
     });
-  const inSeoul = (p) => {
+  /* 점 p가 여러 고리로 된 모양 안에 있는지 */
+  const within = (rings, p) => {
     let c = false;
-    for (const g of RIM)
+    for (const g of rings)
       for (let i = 0, j = g.length - 1; i < g.length; j = i++) {
         const a = g[i],
           b = g[j];
@@ -83,31 +84,41 @@ function start(K, G) {
       }
     return c;
   };
+  const inSeoul = (p) => within(RIM, p);
   const HOT =
     '홍대입구 강남 건대입구 잠실 여의도 서울역 사당 성수 혜화 신촌 종로3가 왕십리 이태원 고속터미널 신림 노원 신도림 목동 연신내 청량리 천호 수유 발산 상봉 합정 명동 광화문 용산 삼성 신사 군자 영등포 서울대입구 성신여대입구 문정'.split(
       ' ',
     );
-  /* 모든 역. path가 있는 역(서울 안)만 고를 수 있고, 나머지는 출발지로만 쓴다 */
+  /* 역과 동네. l(노선 수)이 0이면 역에서 떨어진 동네, path가 없으면 서울 밖이라 출발지로만 쓴다 */
   const ALLST = G.s.map(([a, x, y, l, path], i) => {
     const s = a.replace(/ *\((?!경의).*/, ''),
       h = HOT.indexOf(s),
-      bb = [x - 90, y - 90, x + 90, y + 90];
+      rings = (path || '')
+        .split(/[MZ]+/)
+        .filter(Boolean)
+        .map((t) => t.split('L').map((q) => q.split(' ').map(Number))),
+      xs = rings.flatMap((g) => g.map((q) => q[0])),
+      ys = rings.flatMap((g) => g.map((q) => q[1]));
     return {
       i,
       s,
-      n: s.endsWith('역') || s.endsWith(')') ? s : s + '역',
+      l,
+      n: !l || s.endsWith('역') || s.endsWith(')') ? s : s + '역',
       p: [x, y],
       c: [x, y],
-      bb,
+      bb: path && [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
+      rings,
       path,
       h: h < 0 ? 99 - l * 10 : h - 99,
     };
   });
   const D = ALLST.filter((s) => s.path),
     ST = [...D].sort((a, b) => a.h - b.h),
-    REACH = 90; /* 역에서 900m까지를 그 역 근처로 본다 (data/spots.json의 path와 같은 값) */
+    STOPS = ST.filter((s) => s.l);
+  const holds = (d, p) =>
+    p[0] >= d.bb[0] && p[0] <= d.bb[2] && p[1] >= d.bb[1] && p[1] <= d.bb[3] && within(d.rings, p);
   const near = (p, px) =>
-    ST.filter((s) => dist(s.p, p) < px * k).sort((a, b) => dist(a.p, p) - dist(b.p, p))[0];
+    STOPS.filter((s) => dist(s.p, p) < px * k).sort((a, b) => dist(a.p, p) - dist(b.p, p))[0];
   /* ---- 지하철 이동 시간 (분) ----
    역 사이는 열차 시간표, 처음 기다리는 시간은 평일 낮 배차 간격의 절반. 역까지 걷는 시간은 뺀다 */
   const LINES = G.l.map(([n, wait, f]) => {
@@ -125,6 +136,13 @@ function start(K, G) {
     const [u, a, b, t] = G.t.slice(i, i + 4);
     CHANGE[[u, a, b]] = CHANGE[[u, b, a]] = t;
   }
+  /* 역에서 떨어진 동네는 가까운 역에서 걷거나 버스를 타는 시간을 어림해 더한다.
+     길은 직선의 1.3배, 걷기 시속 4km, 버스 시속 15km에 5분 기다림 */
+  const extra = (d) => Math.min((d * 13) / 67, 5 + (d * 13) / 250);
+  const TOWNS = D.filter((d) => !d.l).map((d) => ({
+    i: d.i,
+    by: ALLST.filter((s) => s.l && dist(s.p, d.p) < 500).map((s) => [s.i, extra(dist(s.p, d.p))]),
+  }));
   const times = (from) => {
     if (timed[from]) return timed[from];
     const best = new Array(ALLST.length).fill(Infinity),
@@ -152,9 +170,10 @@ function start(K, G) {
           add(t + (CHANGE[[u, l, o]] ?? L.wait + (L.n[0] === '9' && LINES[l].n[0] === '9' ? 0 : 3)), u, o);
       });
     }
+    for (const t of TOWNS) best[t.i] = Math.min(...t.by.map(([i, w]) => best[i] + w));
     return (timed[from] = best);
   };
-  /* 출발역에서 min분 안에 갈 수 있는 서울의 역 */
+  /* 출발역에서 min분 안에 갈 수 있는 서울의 역과 동네 */
   const reach = (from, min) => {
     if (from == null) return new Set();
     const t = times(from);
@@ -236,6 +255,11 @@ function start(K, G) {
       undo = [];
     }
   };
+  /* 칸이 늘거나 시간표가 바뀌었을 수 있으니, 출발역으로 칠한 곳은 열 때마다 다시 계산한다 */
+  if (S.from != null) {
+    const b = reach(S.from, S.min);
+    S.my = D.map((d) => d.i).filter((i) => S.ed[i] ?? b.has(i));
+  }
   for (const p of S.pins) {
     if (p.mine === 1) p.mine = 'host';
     if (p.me === true) {
@@ -318,7 +342,7 @@ function start(K, G) {
     say.t = setTimeout(() => e.classList.remove('on'), 2600);
   };
 
-  svg.innerHTML = `<g pointer-events="none"><path id="out" fill-rule="evenodd" d="M-9000-9000H13000V12000H-9000Z${G.o}"/><path id="rim" d="${G.o}"/></g><g id="land">${D.map((d) => `<path d="${d.path}"/>`).join('')}</g><g pointer-events="none" fill="none" stroke-linejoin="round"><path id="dots"/><path id="ring" stroke-width="3"/></g>
+  svg.innerHTML = `<g pointer-events="none"><path id="out" fill-rule="evenodd" d="M-9000-9000H13000V12000H-9000Z${G.o}"/></g><g id="land">${D.map((d) => `<path d="${d.path}"/>`).join('')}</g><g pointer-events="none" fill="none" stroke-linejoin="round"><path id="rim" d="${G.o}"/><path id="dots"/><path id="ring" stroke-width="3"/></g>
 <g id="ci" pointer-events="none"><circle fill="#1557ff1f" stroke="var(--pin)" stroke-width="4" vector-effect="non-scaling-stroke"/></g><g id="lb"></g><g id="pn"></g>`;
   const P_ = [...$('#land').children];
   $('#ring').style.stroke = 'var(--ink)';
@@ -524,7 +548,13 @@ function start(K, G) {
     if (motion || pts.size) return (soon.t = setTimeout(settle, 120));
     show(true);
     colour();
-    if (S.mode === 'open' && view !== 'make' && !draft && !/me|nm/.test(document.activeElement?.id || '-')) {
+    if (
+      S.mode === 'open' &&
+      view !== 'make' &&
+      !draft &&
+      tool !== 'pin' &&
+      document.activeElement?.tagName !== 'INPUT'
+    ) {
       draw.list = !!$('#dl')?.open;
       draw();
     }
@@ -569,7 +599,13 @@ function start(K, G) {
     }
     $('#land').classList.toggle('far', !close() && S.mode === 'open');
     $('#dots').style.display = view === 'make' ? 'none' : '';
-    if (!light) $('#dots').setAttribute('d', T.map((d) => `M${d.p[0]} ${d.p[1]}h0`).join(''));
+    if (!light)
+      $('#dots').setAttribute(
+        'd',
+        T.filter((d) => d.l)
+          .map((d) => `M${d.p[0]} ${d.p[1]}h0`)
+          .join(''),
+      );
     memo = { T, num, top };
     $('#ring').setAttribute('d', sel != null && res ? ALLST[sel].path : '');
     const ci = $('#ci'),
@@ -648,21 +684,20 @@ function start(K, G) {
       .join('');
   }
   function overlay(msg) {
-    const open = S.mode === 'open';
     const t =
       view === 'paint'
         ? tool === 'pin'
           ? draft
             ? ''
-            : '가고 싶은 곳을 누르세요'
+            : '지도를 누르거나 아래에서 찾으세요'
           : tool === 'paint' && !S.my.length
-            ? '갈 수 있는 역을 쓱 칠하세요'
+            ? '갈 수 있는 곳을 쓱 칠하세요'
             : ''
         : '';
     const bt = (x, n) => `<button data-a="tool" data-x="${x}" aria-pressed="${tool === x}">${n}</button>`;
     over.innerHTML =
       (view === 'paint'
-        ? `<div class="seg">${bt('paint', '칠하기')}${bt('hand', '옮기기')}${open ? '' : bt('pin', '<svg class="pi" viewBox="-15 -35 30 36" aria-hidden="true">' + PIN + '</svg>핀 꽂기')}</div>`
+        ? `<div class="seg">${bt('paint', '칠하기')}${bt('hand', '옮기기')}${bt('pin', '<svg class="pi" viewBox="-15 -35 30 36" aria-hidden="true">' + PIN + '</svg>핀 꽂기')}</div>`
         : '') + (msg || t ? `<span class="tip">${esc(msg || t)}</span>` : '');
     $('#map').classList.toggle('pan', view !== 'paint' || tool === 'hand');
     $('#map').classList.toggle('pin', view === 'paint' && tool === 'pin');
@@ -678,7 +713,13 @@ function start(K, G) {
       : '<p class="soft">아직 꽂힌 핀이 없어요.</p>';
   const ctr = () => (S.cn ? esc(S.cn) + ' 근처' : '지도에서 고른 곳 근처');
   let hits = [],
+    pinHits = [],
+    pinText = { n: '', u: '' };
+  const noPin = () => {
+    draft = null;
     pinHits = [];
+    pinText = { n: '', u: '' };
+  };
   /* 카카오 장소 검색. 검색 결과는 화면에만 쓰고, 사용자가 고른 것만 약속에 남긴다 */
   const toShop = (p) => ({
     id: p.id,
@@ -794,10 +835,18 @@ function start(K, G) {
       if (e) e.innerHTML = '';
       return;
     }
-    search(w, { location: toLL(...S.c), radius: Math.min(20000, Math.round(S.r * 15)), size: 5 }, (l) => {
-      pinHits = l;
+    const where =
+      S.mode === 'open'
+        ? { bounds: seoulBounds() }
+        : { location: toLL(...S.c), radius: Math.min(20000, Math.round(S.r * 15)) };
+    search(w, { ...where, size: 15 }, (l) => {
+      if ($('#pnm')?.value.trim() !== w) return;
+      pinHits = l.filter((s) => inSeoul(s.p)).slice(0, 5);
       const e = $('#ph');
-      if (e && $('#pnm')?.value.trim() === w) e.innerHTML = hitList(l, 'pinhit');
+      if (e)
+        e.innerHTML = pinHits.length
+          ? hitList(pinHits, 'pinhit')
+          : '<li class="soft">찾지 못했어요. 지도에서 직접 눌러도 돼요.</li>';
     });
   });
   /* 출발역 찾기: 앱에 든 역 이름에서 바로 찾는다 */
@@ -805,7 +854,7 @@ function start(K, G) {
   const fromHits = () => {
     const w = fromQ.replace(/\s/g, '').replace(/역$/, '') || fromQ.trim();
     if (!w) return [];
-    return ALLST.filter((s) => s.s.includes(w))
+    return ALLST.filter((s) => s.l && s.s.includes(w))
       .sort((a, b) => b.s.startsWith(w) - a.s.startsWith(w) || a.s.length - b.s.length || a.h - b.h)
       .slice(0, 5);
   };
@@ -825,7 +874,7 @@ function start(K, G) {
   const fromBox = () =>
     S.from == null
       ? `<section><label>어디서 출발해요?<input type="text" id="fq" autocomplete="off" placeholder="가까운 역 이름" value="${esc(fromQ)}"></label><ul class="found" id="ff">${fromList()}</ul><p class="soft">갈 수 있는 곳을 대신 칠해드려요. 바로 칠해도 괜찮아요.</p></section>`
-      : `<section><div class="row"><h3>${ALLST[S.from].n}에서 출발</h3><button class="lk" data-a="nofrom">바꾸기</button></div><div class="row">${MINS.map((m) => `<button class="b" data-a="min" data-x="${m}" aria-pressed="${S.min === m}">${m}분</button>`).join('')}</div><p class="soft">지하철로 약 ${S.min}분 안에 닿는 역이에요. 안 갈 곳은 문질러 지우세요.</p></section>`;
+      : `<section><div class="row"><h3>${ALLST[S.from].n}에서 출발</h3><button class="lk" data-a="nofrom">바꾸기</button></div><div class="row">${MINS.map((m) => `<button class="b" data-a="min" data-x="${m}" aria-pressed="${S.min === m}">${m}분</button>`).join('')}</div><p class="soft">지하철로 약 ${S.min}분 안에 닿는 곳이에요. 안 갈 곳은 문질러 지우세요.</p></section>`;
   /* 출발역이나 시간을 바꿔도 손으로 고친 역은 그대로 둔다 */
   const refill = (from, min) => {
     push();
@@ -843,7 +892,7 @@ function start(K, G) {
     S.mode !== 'open' || S.from == null || S.from === d.i
       ? ''
       : `<p>나는 ${ALLST[S.from].n}에서 약 ${about(times(S.from)[d.i])}분 · <a href="https://map.kakao.com/link/by/traffic/${spot(ALLST[S.from])}/${spot(d)}" target="_blank" rel="noopener">카카오맵에서 실제 경로 보기</a></p>`;
-  const rText = () => `${(S.r / 100).toFixed(1)}km · 역 ${inRange().length}곳`;
+  const rText = () => `${(S.r / 100).toFixed(1)}km · 고를 곳 ${inRange().length}곳`;
   function draw() {
     document
       .querySelectorAll('nav button')
@@ -857,14 +906,14 @@ function start(K, G) {
     ${S.mode === 'range' ? `<section><h3 id="ctr">${ctr()}</h3><p class="soft" id="rt">${rText()}</p><label><input type="text" id="sq" aria-label="역이나 장소 찾기" placeholder="역이나 장소 찾기" autocomplete="off" value="${esc(q)}"></label><ul class="found" id="sf">${q.trim() ? hitList(hits, 'st') : ''}</ul><label class="sr">범위 크기<input type="range" id="rg" min="50" max="500" step="10" value="${Math.round(S.r)}"></label></section>` : ''}
     <div class="cta" id="foot">${foot()}</div>`;
     } else if (view === 'paint') {
+      const pinning = draft || tool === 'pin';
       const on = new Set(tiles().map((d) => d.i)),
         my = new Set(S.my),
         mine = ST.filter((d) => my.has(d.i) && on.has(d.i)),
         T = listed();
       h = `<div><h2>${esc(S.name || '이름 없는 약속')}</h2><p class="soft">${S.mode === 'range' ? (S.cn ? esc(S.cn) + ' 근처' : '지정한 범위') + ' · ' : ''}4명 응답 (예시 데이터)</p></div>
-    ${S.mode === 'open' && !draft ? fromBox() : ''}
+    ${S.mode === 'open' ? fromBox() : ''}
     <label><input type="text" id="me" maxlength="12" aria-label="이름" placeholder="내 이름" value="${esc(S.me)}"></label>
-    ${draft ? `<form id="pf" class="box"><h3>여기에 핀을 꽂을게요</h3><label>가게나 장소 이름<input type="text" id="pnm" maxlength="40" autocomplete="off" required></label><ul class="found" id="ph"></ul><label>지도 링크 (선택)<input type="url" id="pu" placeholder="https://"></label><div class="two"><button class="b" type="button" data-a="nopin">취소</button><button class="go">핀 꽂기</button></div></form>` : ''}
     ${
       S.my.length || undo.length
         ? `<section><p>${
@@ -877,10 +926,15 @@ function start(K, G) {
           }</p><div class="row"><button class="b" data-a="undo" ${undo.length ? '' : 'disabled'}>되돌리기</button><button class="b" data-a="clear" ${S.my.length ? '' : 'disabled'}>지우기</button></div></section>`
         : ''
     }
-    <details ${draw.list ? 'open' : ''} id="dl"><summary>목록에서 고르기</summary><div class="row">${T.map((t) => `<button class="b" data-a="tog" data-x="${t.i}" aria-pressed="${my.has(t.i)}">${t.n}</button>`).join('')}</div>${T.length === 40 ? '<p class="soft">지도를 확대하면 그 근처 역이 더 나와요.</p>' : ''}</details>
+    <details ${draw.list ? 'open' : ''} id="dl"><summary>목록에서 고르기</summary><div class="row">${T.map((t) => `<button class="b" data-a="tog" data-x="${t.i}" aria-pressed="${my.has(t.i)}">${t.n}</button>`).join('')}</div>${T.length === 40 ? '<p class="soft">지도를 확대하면 그 근처가 더 나와요.</p>' : ''}</details>
     ${pinsNow().length ? `<section><h3>핀 꽂은 가게와 장소</h3>${pinList()}</section>` : ''}
     ${role === 'host' ? '<button class="lk" data-a="guest">친구가 보는 화면 열기</button>' : ''}
     <div class="cta"><button class="go" data-a="done">${role === 'host' ? '결과 보기' : '응답 보내기'}</button></div>`;
+      /* 핀을 꽂는 동안에는 핀 칸만 보여준다 */
+      if (pinning)
+        h =
+          `<form id="pf" class="box"><h3>${draft ? '여기에 핀을 꽂을게요' : '가고 싶은 곳에 핀을 꽂아요'}</h3><label>가게나 장소 이름<input type="text" id="pnm" maxlength="40" autocomplete="off" required placeholder="이름으로 찾기" value="${esc(pinText.n)}"></label><ul class="found" id="ph">${hitList(pinHits, 'pinhit')}</ul>${draft ? `<label>지도 링크 (선택)<input type="url" id="pu" placeholder="https://" value="${esc(pinText.u)}"></label>` : ''}<div class="two"><button class="b" type="button" data-a="nopin">취소</button><button class="go" ${draft ? '' : 'disabled'}>핀 꽂기</button></div></form>` +
+          (pinsNow().length ? `<section><h3>핀 꽂은 가게와 장소</h3>${pinList()}</section>` : '');
     } else {
       const { P, R } = ranked(),
         m = R[0].m,
@@ -894,7 +948,7 @@ function start(K, G) {
       const far = (t) => (t.known ? `가장 먼 사람이 약 ${about(t.far)}분` : '');
       h = S.final
         ? `<div class="box"><p>${esc(S.name || '약속')} 장소</p><h2>${esc(ro(S.final))} 정했어요</h2>${host ? '<div class="two"><button class="b" data-a="copy">문구 복사</button><button class="b" data-a="reopen">다시 고르기</button></div>' : ''}</div>`
-        : `<div><h2>${m < 2 ? '아직 겹친 곳이 없어요' : `${josa(R[0].d.n, '이', '가')} 가장 좋아요`}</h2><p class="soft">${m < 2 ? '' : `${P.length}명 ${all ? '모두' : `중 ${m}명이`} 갈 수 있는 역이 ${same}곳이에요${R[0].known > 1 && same > 1 ? '. 가장 먼 사람이 덜 걸리는 순서예요' : ''}`}${S.my.length ? '' : `${m < 2 ? '' : '. '}내 응답은 아직 없어요`}</p></div>`;
+        : `<div><h2>${m < 2 ? '아직 겹친 곳이 없어요' : `${josa(R[0].d.n, '이', '가')} 가장 좋아요`}</h2><p class="soft">${m < 2 ? '' : `${P.length}명 ${all ? '모두' : `중 ${m}명이`} 갈 수 있는 곳이 ${same}곳이에요${R[0].known > 1 && same > 1 ? '. 가장 먼 사람이 덜 걸리는 순서예요' : ''}`}${S.my.length ? '' : `${m < 2 ? '' : '. '}내 응답은 아직 없어요`}</p></div>`;
       h += `<section class="rank"><ol>${top
         .map(
           (t) =>
@@ -912,7 +966,7 @@ function start(K, G) {
       h += '<div class="cta"><button class="b" data-a="again">내 응답 고치기</button></div>';
     else if (view === 'result')
       h +=
-        '<p class="soft end">이동 시간은 지하철 시간표 기준이에요. 버스와 역까지 걷는 시간은 빠져 있어요.<br>시간표: 서울 열린데이터광장, vuski/seoulsubway · 역 자료: © OpenStreetMap 기여자 · 서울 경계: 통계청</p>';
+        '<p class="soft end">이동 시간은 지하철 시간표 기준이에요. 역에서 떨어진 동네는 버스나 걷는 시간을 어림해 더했어요.<br>시간표: 서울 열린데이터광장, vuski/seoulsubway · 역 자료: © OpenStreetMap 기여자 · 서울과 동네 경계: 통계청 · 동네 중심: 소상공인시장진흥공단</p>';
     $('nav').hidden = role === 'guest';
     $('#hostbtn').hidden = role !== 'guest';
     panel.innerHTML = h;
@@ -961,7 +1015,7 @@ function start(K, G) {
     }
     view = v;
     sel = null;
-    draft = null;
+    noPin();
     if (tool === 'pin') tool = 'paint';
     fit();
     draw();
@@ -991,10 +1045,9 @@ function start(K, G) {
       const s = pinHits[x];
       draft = { x: s.p[0], y: s.p[1], kid: s.id };
       pinHits = [];
-      glide({ k, x: s.p[0], y: s.p[1] });
+      pinText = { n: s.n, u: s.u || '' };
+      glide({ k: Math.min(k, 1.2), x: s.p[0], y: s.p[1] });
       draw();
-      $('#pnm').value = s.n;
-      $('#pu').value = s.u || '';
       $('#pf .go').focus({ preventScroll: true });
     },
     zin() {
@@ -1034,7 +1087,7 @@ function start(K, G) {
     },
     tool(x) {
       tool = x;
-      draft = null;
+      noPin();
       draw();
     },
     from(x) {
@@ -1071,7 +1124,7 @@ function start(K, G) {
       draw();
     },
     done() {
-      if (!S.my.length) return say('갈 수 있는 역을 하나 이상 칠해 주세요');
+      if (!S.my.length) return say('갈 수 있는 곳을 하나 이상 칠해 주세요');
       if (!S.me.trim()) {
         say('이름을 적어 주세요');
         return $('#me').focus();
@@ -1117,7 +1170,8 @@ function start(K, G) {
       draw();
     },
     nopin() {
-      draft = null;
+      noPin();
+      tool = 'paint';
       draw();
     },
     unpin(x) {
@@ -1193,7 +1247,13 @@ function start(K, G) {
       fromQ = t.value;
       $('#ff').innerHTML = fromList();
     }
-    if (t.id === 'pnm') findPin(t.value);
+    if (t.id === 'pu') pinText.u = t.value;
+    if (t.id === 'pnm') {
+      pinText.n = t.value;
+      /* 이름을 바꾸면 더는 고른 그 가게가 아니다 */
+      if (draft) delete draft.kid;
+      findPin(t.value);
+    }
     if (t.id === 'rg') {
       S.r = +t.value;
       $('#rt').textContent = rText();
@@ -1212,7 +1272,7 @@ function start(K, G) {
   panel.addEventListener('submit', (e) => {
     e.preventDefault();
     const n = $('#pnm').value.trim();
-    if (!n) return;
+    if (!n || !draft) return;
     S.pins.push({
       id: Date.now(),
       n,
@@ -1226,18 +1286,20 @@ function start(K, G) {
       y: draft.y,
     });
     toPin(draft);
-    draft = null;
+    noPin();
     tool = 'paint';
     draw();
   });
   /* 손가락 하나: 칠하기 또는 옮기기 · 둘: 확대와 이동 · 휠: 확대 */
-  /* 붓: 누른 자리의 역과, 화면에서 손가락 굵기(14px) 안에 든 역. 확대할수록 하나씩 고르게 된다 */
+  /* 붓: 누른 자리의 칸과, 화면에서 손가락 굵기(14px) 안에 중심이 든 칸. 확대할수록 하나씩 고르게 된다 */
   const at = (p, wide) => {
-    const l = tiles()
-      .map((d) => [dist(d.p, p), d])
-      .sort((a, b) => a[0] - b[0]);
-    if (!l.length || l[0][0] > Math.max(REACH, 14 * k) || !inSeoul(p)) return [];
-    return l.filter((x, i) => !i || (wide && x[0] < 14 * k)).map((x) => x[1]);
+    if (!inSeoul(p)) return [];
+    const T = tiles(),
+      d =
+        T.find((d) => holds(d, p)) ||
+        (S.mode === 'open' && T.reduce((a, b) => (dist(a.p, p) < dist(b.p, p) ? a : b)));
+    if (!d) return [];
+    return wide ? [d, ...T.filter((o) => o !== d && dist(o.p, p) < 14 * k)] : [d];
   };
   const loc = (e) => {
     const r = svg.getBoundingClientRect();
@@ -1408,16 +1470,14 @@ function start(K, G) {
         draw();
       }
     } else if (view === 'paint' && tool === 'paint' && !at(p, 1).length)
-      say(
-        !inSeoul(p)
-          ? '지금은 서울 안에서만 고를 수 있어요'
-          : S.mode === 'range'
-            ? '정한 범위 밖이에요'
-            : '근처에 역이 없어요. 가까운 역을 눌러주세요',
-      );
+      say(!inSeoul(p) ? '지금은 서울 안에서만 고를 수 있어요' : '정한 범위 밖이에요');
     else if (view === 'paint' && tool === 'pin') {
+      if (!inSeoul(p)) return say('지금은 서울 안에서만 고를 수 있어요');
       draft = { x: p[0], y: p[1] };
+      /* 멀리서 눌렀으면 확대해서 자리를 다시 맞출 수 있게 한다 */
+      if (k > 1.5) glide({ k: 1.2, x: p[0], y: p[1] });
       draw();
+      overlay('자리가 다르면 다시 누르세요');
       setTimeout(() => $('#pnm')?.focus(), 0);
     }
   };
