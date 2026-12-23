@@ -33,7 +33,7 @@ async function boot() {
     });
   let G;
   try {
-    G = await get('data/spots.json?v=1');
+    G = await get('data/spots.json?v=2');
   } catch {
     return showSetup(
       '지도 데이터를 읽지 못했어요',
@@ -109,7 +109,7 @@ function start(K, G) {
   const near = (p, px) =>
     ST.filter((s) => dist(s.p, p) < px * k).sort((a, b) => dist(a.p, p) - dist(b.p, p))[0];
   /* ---- 지하철 이동 시간 (분) ----
-   역 사이 거리로 추정한 값. 처음 기다리는 시간과 환승(걷기 3분 + 기다리기)은 넣고, 역까지 걷는 시간은 뺀다 */
+   역 사이는 열차 시간표, 처음 기다리는 시간은 평일 낮 배차 간격의 절반. 역까지 걷는 시간은 뺀다 */
   const LINES = G.l.map(([n, wait, f]) => {
       const to = {};
       for (let i = 0; i < f.length; i += 3) {
@@ -118,7 +118,13 @@ function start(K, G) {
       }
       return { n, wait, to };
     }),
-    timed = {};
+    timed = {},
+    /* 환승역마다 갈아타는 데 걸리는 시간. 자료가 없으면 걷기 3분 + 기다리기 */
+    CHANGE = {};
+  for (let i = 0; i < G.t.length; i += 4) {
+    const [u, a, b, t] = G.t.slice(i, i + 4);
+    CHANGE[[u, a, b]] = CHANGE[[u, b, a]] = t;
+  }
   const times = (from) => {
     if (timed[from]) return timed[from];
     const best = new Array(ALLST.length).fill(Infinity),
@@ -142,7 +148,8 @@ function start(K, G) {
       best[u] = Math.min(best[u], t);
       for (const [v, w] of LINES[l].to[u]) add(t + w, v, l);
       LINES.forEach((L, o) => {
-        if (o !== l) add(t + L.wait + (L.n[0] === '9' && LINES[l].n[0] === '9' ? 0 : 3), u, o);
+        if (o !== l)
+          add(t + (CHANGE[[u, l, o]] ?? L.wait + (L.n[0] === '9' && LINES[l].n[0] === '9' ? 0 : 3)), u, o);
       });
     }
     return (timed[from] = best);
@@ -827,6 +834,15 @@ function start(K, G) {
     const b = reach(from, min);
     S.my = D.map((d) => d.i).filter((i) => S.ed[i] ?? b.has(i));
   };
+  /* 카카오맵 길찾기 화면(대중교통)을 여는 공식 링크. 실제 시간은 그 화면에서 확인한다 */
+  const spot = (s) => {
+    const p = toLL(...s.p);
+    return `${encodeURIComponent(s.n)},${p.getLat().toFixed(6)},${p.getLng().toFixed(6)}`;
+  };
+  const mineTo = (d) =>
+    S.mode !== 'open' || S.from == null || S.from === d.i
+      ? ''
+      : `<p>나는 ${ALLST[S.from].n}에서 약 ${about(times(S.from)[d.i])}분 · <a href="https://map.kakao.com/link/by/traffic/${spot(ALLST[S.from])}/${spot(d)}" target="_blank" rel="noopener">카카오맵에서 실제 경로 보기</a></p>`;
   const rText = () => `${(S.r / 100).toFixed(1)}km · 역 ${inRange().length}곳`;
   function draw() {
     document
@@ -886,6 +902,7 @@ function start(K, G) {
         )
         .join('')}</ol></section>
     <section class="box"><h3>${name}</h3><p>갈 수 있어요: ${cur.who.map(esc).join(', ') || '없음'}${no.length ? `<br><span class="soft">어려워요: ${no.map(esc).join(', ')}</span>` : ''}${cur.known ? `<br><span class="soft">${far(cur)} 걸려요${cur.known < cur.m ? ` (출발지를 적은 ${cur.known}명 기준)` : ''}</span>` : ''}</p>
+    ${mineTo(cur.d)}
     ${host ? `<button class="go" data-a="fix" data-x="${esc(name)}">${ro(name)} 정하기</button>` : ''}</section>
     ${shopBox(cur.d)}
     ${pinsNow().length ? `<section><h3>핀 꽂은 가게와 장소</h3>${pinList()}</section>` : ''}
@@ -895,7 +912,7 @@ function start(K, G) {
       h += '<div class="cta"><button class="b" data-a="again">내 응답 고치기</button></div>';
     else if (view === 'result')
       h +=
-        '<p class="soft end">이동 시간은 역 사이 거리로 추정한 값이에요. 버스와 걷는 시간은 빠져 있어요.<br>서울 경계: 통계청 · 역 자료: © OpenStreetMap 기여자</p>';
+        '<p class="soft end">이동 시간은 지하철 시간표 기준이에요. 버스와 역까지 걷는 시간은 빠져 있어요.<br>시간표: 서울 열린데이터광장, vuski/seoulsubway · 역 자료: © OpenStreetMap 기여자 · 서울 경계: 통계청</p>';
     $('nav').hidden = role === 'guest';
     $('#hostbtn').hidden = role !== 'guest';
     panel.innerHTML = h;

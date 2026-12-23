@@ -40,7 +40,7 @@ JavaScript 키는 웹 페이지에 그대로 드러나는 키라서, 등록한 �
 | `app.js` | 앱 전체 동작 |
 | `style.css`, `index.html` | 화면 |
 | `config.js` | 카카오 JavaScript 키 |
-| `data/spots.json` | 역 이름·위치·역 근처 칸·노선별 이동 시간 (© OpenStreetMap 기여자, ODbL), 서울 경계 (통계청) |
+| `data/spots.json` | 역 이름·위치·역 근처 칸 (© OpenStreetMap 기여자, ODbL), 구간·환승 시간 (1~9호선: 서울 열린데이터광장 시간표, 그 외와 환승: https://github.com/vuski/seoulsubway), 서울 경계 (통계청) |
 
 ## 고친 뒤에
 
