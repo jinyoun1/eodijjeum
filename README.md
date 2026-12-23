@@ -50,12 +50,12 @@ JavaScript 키는 웹 페이지에 그대로 드러나는 키라서, 등록한 �
 
 `server/`는 Cloudflare Workers와 D1(무료)로 도는 작은 서버입니다. `api.js`의 주소가 비어 있으면 앱은 예시 친구들이 나오는 미리보기로 동작합니다.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/jinyoun1/eodijjeum/tree/main/server)
+1. Cloudflare의 Workers에서 이 저장소를 연결합니다. 루트 디렉터리는 `/`, 배포 명령은 `npx wrangler deploy` 그대로 둡니다. 데이터베이스는 배포할 때 자동으로 만들어집니다.
+2. 만들어진 Worker의 설정에서 변수 및 비밀을 열고, 유형을 **비밀(Secret)** 로 해서 `KAKAO_REST_KEY`에 카카오디벨로퍼스의 **REST API 키**를 넣습니다. 일반 텍스트로 넣으면 다음 배포 때 지워집니다.
+3. `https://....workers.dev` 주소를 `api.js`에 적습니다.
 
-1. 위 버튼을 누르고 Cloudflare와 GitHub에 로그인합니다. 이름과 DB는 그대로 둡니다.
-2. `KAKAO_REST_KEY`에 카카오디벨로퍼스의 **REST API 키**를 넣습니다. 나중에 넣으려면 그대로 두세요.
-3. 배포가 끝나면 나오는 `https://....workers.dev` 주소를 `api.js`에 적습니다.
+`main`에 올리면 서버도 자동으로 다시 배포됩니다.
 
 REST API 키는 Cloudflare에만 넣습니다. 이 저장소, `config.js`, 채팅에는 절대 적지 마세요.
 
-내 컴퓨터에서 돌려보기: `server` 폴더에서 `npm install` 뒤 `npm run dev`.
+내 컴퓨터에서 돌려보기: 저장소 폴더에서 `npx wrangler dev`.

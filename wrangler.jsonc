@@ -1,0 +1,13 @@
+{
+  // 어디쯤 서버(server/src) 배포 설정. 웹 화면은 GitHub Pages가 따로 보여준다.
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "eodijjeum",
+  "main": "server/src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "vars": {
+    "ALLOWED_ORIGINS": "https://jinyoun1.github.io,http://localhost:5173"
+  },
+  // database_id를 비워 두면 처음 배포할 때 자동으로 만들고, 그다음부터는 같은 것을 쓴다
+  "d1_databases": [{ "binding": "DB", "database_name": "eodijjeum" }]
+}
