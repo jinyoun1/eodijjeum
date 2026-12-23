@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <title>어디쯤</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>어디쯤</h1>
+      <nav aria-label="단계">
+        <button data-v="make">만들기</button><button data-v="paint">칠하기</button
+        ><button data-v="result">결과</button>
+      </nav>
+      <button class="lk" id="hostbtn" data-a="host" hidden>주최자 화면으로</button>
+    </header>
+    <main>
+      <div id="map">
+        <div id="kakao"></div>
+        <svg
+          id="svg"
+          role="img"
+          aria-label="서울 지도 위 선택 영역. 같은 선택을 아래 목록 버튼으로도 할 수 있습니다."
+        ></svg>
+        <div id="over"></div>
+        <div class="zoom">
+          <button data-a="zin" aria-label="지도 확대">+</button
+          ><button data-a="zout" aria-label="지도 축소">−</button
+          ><button data-a="fit" aria-label="지도 처음 크기로">
+            <svg
+              style="position: static; width: 20px; height: 20px"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="#2d333b"
+              stroke-width="2"
+            >
+              <path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="panel"></div>
+    </main>
+    <div id="say" role="status"></div>
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
